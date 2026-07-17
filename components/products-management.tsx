@@ -67,6 +67,8 @@ interface Product {
   base_price: number
   available: boolean
   sort_order: number
+  /** When false, product is ordered as-is and hidden from Build Your Own */
+  build_your_own_enabled?: boolean
 }
 
 interface Ingredient {
@@ -143,6 +145,7 @@ export function ProductsManagement({ token }: ProductsManagementProps) {
     base_price: 0,
     available: true,
     sort_order: 0,
+    build_your_own_enabled: true,
   })
 
   const [ingredientForm, setIngredientForm] = useState({
@@ -467,6 +470,7 @@ export function ProductsManagement({ token }: ProductsManagementProps) {
       base_price: 0,
       available: true,
       sort_order: 0,
+      build_your_own_enabled: true,
     })
   }
 
@@ -516,6 +520,7 @@ export function ProductsManagement({ token }: ProductsManagementProps) {
       base_price: product.base_price,
       available: product.available,
       sort_order: product.sort_order,
+      build_your_own_enabled: product.build_your_own_enabled ?? true,
     })
     setProductDialogOpen(true)
   }
@@ -770,13 +775,28 @@ export function ProductsManagement({ token }: ProductsManagementProps) {
                         />
                       </div>
                     </div>
-                    <div className="flex items-center space-x-2">
-                      <Switch
-                        id="available"
-                        checked={productForm.available}
-                        onCheckedChange={(checked) => setProductForm({ ...productForm, available: checked })}
-                      />
-                      <Label htmlFor="available">Available</Label>
+                    <div className="flex flex-col gap-3">
+                      <div className="flex items-center space-x-2">
+                        <Switch
+                          id="available"
+                          checked={productForm.available}
+                          onCheckedChange={(checked) => setProductForm({ ...productForm, available: checked })}
+                        />
+                        <Label htmlFor="available">Available</Label>
+                      </div>
+                      <div className="flex items-start space-x-2">
+                        <Switch
+                          id="build_your_own_enabled"
+                          checked={productForm.build_your_own_enabled}
+                          onCheckedChange={(checked) => setProductForm({ ...productForm, build_your_own_enabled: checked })}
+                        />
+                        <div>
+                          <Label htmlFor="build_your_own_enabled">Enable Build Your Own</Label>
+                          <p className="text-xs text-muted-foreground mt-0.5">
+                            Turn off for finished items (e.g. Tacos) so customers order them as-is.
+                          </p>
+                        </div>
+                      </div>
                     </div>
                   </div>
                   <DialogFooter>
@@ -799,6 +819,7 @@ export function ProductsManagement({ token }: ProductsManagementProps) {
                     <TableHead>Category</TableHead>
                     <TableHead>Price</TableHead>
                     <TableHead>Status</TableHead>
+                    <TableHead>Build Your Own</TableHead>
                     <TableHead>Actions</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -833,6 +854,11 @@ export function ProductsManagement({ token }: ProductsManagementProps) {
                       <TableCell>
                         <Badge variant={product.available ? "default" : "secondary"}>
                           {product.available ? "Available" : "Unavailable"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={product.build_your_own_enabled !== false ? "default" : "outline"}>
+                          {product.build_your_own_enabled !== false ? "Enabled" : "As-is"}
                         </Badge>
                       </TableCell>
                       <TableCell>
