@@ -457,9 +457,10 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
             </div>
             <button
               onClick={() => setShowNotification(false)}
-              className="p-1 hover:bg-gray-200 rounded transition-colors"
+              className="min-h-[40px] px-2 inline-flex items-center gap-1 hover:bg-gray-200 rounded-lg transition-colors text-sm font-semibold text-gray-700"
             >
-              <X className="h-4 w-4 text-gray-600" />
+              <X className="h-4 w-4 text-gray-600" aria-hidden="true" />
+              Dismiss
             </button>
           </div>
           <div className="text-sm text-gray-700 mb-2">
@@ -532,21 +533,21 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
             )}
             <button
               onClick={handleMinimize}
-              className="p-1 hover:bg-gray-200 rounded transition-colors"
-              title={isMinimized ? "Expand" : "Minimize"}
+              className="min-h-[40px] px-2 inline-flex items-center gap-1 hover:bg-gray-200 rounded-lg transition-colors text-sm font-semibold text-gray-700"
             >
               {isMinimized ? (
-                <Maximize className="h-4 w-4 text-gray-600" />
+                <Maximize className="h-4 w-4 text-gray-600" aria-hidden="true" />
               ) : (
-                <Minimize className="h-4 w-4 text-gray-600" />
+                <Minimize className="h-4 w-4 text-gray-600" aria-hidden="true" />
               )}
+              {isMinimized ? "Expand" : "Shrink"}
             </button>
             <button
               onClick={handleClose}
-              className="p-1 hover:bg-gray-200 rounded transition-colors"
-              title="Close"
+              className="min-h-[40px] px-2 inline-flex items-center gap-1 hover:bg-gray-200 rounded-lg transition-colors text-sm font-semibold text-gray-700"
             >
-              <X className="h-4 w-4 text-gray-600" />
+              <X className="h-4 w-4 text-gray-600" aria-hidden="true" />
+              Close
             </button>
           </div>
         </div>

@@ -200,14 +200,14 @@ export function OrderStatusDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <button
-          className="inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-md text-xs font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 border border-input bg-background hover:bg-accent hover:text-accent-foreground h-8 px-2"
+          className="inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl text-[15px] font-semibold text-gray-800 ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 border border-gray-300 bg-white hover:bg-gray-50 min-h-[48px] px-3"
           onClick={() => {
             console.log("Trigger button clicked!")
             setOpen(true)
           }}
         >
-          <Settings className="h-3 w-3" />
-          Update
+          <Settings className="h-5 w-5" aria-hidden="true" />
+          Change status
         </button>
       </DialogTrigger>
       <DialogContent className="sm:max-w-md">

@@ -17,6 +17,9 @@ import {
   TabsTrigger
 } from "@/components/ui/tabs";
 import {
+  CalendarDays,
+  PlusCircle,
+  LayoutGrid,
   Menu,
   MapPin,
   Bell,
@@ -111,6 +114,9 @@ export default function KitchenDashboard() {
   const [couponVerifyByOrder, setCouponVerifyByOrder] = useState<Record<number, CouponVerifyState>>({});
   // New orders that keep ringing until a staff member taps "Got it" or the order is started.
   const [ringingOrderIds, setRingingOrderIds] = useState<number[]>([]);
+  // Orders board filter and the phone-size side menu.
+  const [orderFilter, setOrderFilter] = useState<"all" | "new" | "preparing" | "ready">("all");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const lastSeenInboundByCustomerRef = useRef<Record<string, string>>({});
   const hasInitializedMessageWatcherRef = useRef(false);
   const lastOrderEventRefreshRef = useRef(0);
@@ -1751,210 +1757,98 @@ ${receiverAddressSection}`;
     }
   };
 
-  return (
-    <div className="min-h-screen bg-[#f5f7fb] p-2 sm:p-3 md:p-4">
-      {/* Header */}
-      <div className="mb-3 sm:mb-4 md:mb-5">
-        <div className="rounded-2xl border border-gray-200 bg-white px-3 sm:px-5 py-3 sm:py-4 shadow-sm">
-          <div className="flex items-center justify-between gap-3 sm:gap-4">
-            <div className="flex items-center gap-3 sm:gap-5 min-w-0">
-              <button className="h-9 w-9 rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 inline-flex items-center justify-center">
-                <Menu className="h-5 w-5" />
-              </button>
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                <img
-                  src="/logo.png"
-                  alt="KBL Bites Logo"
-                  className="w-8 h-8 sm:w-10 sm:h-10 object-contain"
-                />
-                <div className="min-w-0">
-                  <h1 className="text-xl sm:text-2xl font-extrabold text-green-600 leading-tight truncate">KBL Bites</h1>
-                  <p className="text-[10px] sm:text-xs text-gray-500 font-semibold tracking-wide uppercase truncate">QUICK • FRESH • SATISFYING</p>
-                </div>
-              </div>
-            </div>
+  // ---- Orders board helpers ----
+  const STATUS_LABEL: Record<string, string> = {
+    pending: "Waiting to accept",
+    received: "New",
+    acknowledged: "Confirmed",
+    preparing: "Preparing",
+    ready: "Ready",
+    out_for_delivery: "Out for delivery",
+  };
+  const statusGroupOf = (status?: string): "new" | "preparing" | "ready" | "other" => {
+    const s = (status || "").toLowerCase();
+    if (s === "pending" || s === "received" || s === "acknowledged") return "new";
+    if (s === "preparing") return "preparing";
+    if (s === "ready" || s === "out_for_delivery") return "ready";
+    return "other";
+  };
+  const statusChipClass = (status?: string) => {
+    const group = statusGroupOf(status);
+    if (group === "new") return "bg-orange-100 text-orange-900";
+    if (group === "preparing") return "bg-blue-100 text-blue-900";
+    if (group === "ready") return "bg-green-100 text-green-900";
+    return "bg-gray-100 text-gray-800";
+  };
+  // The single most likely next step for an order, shown as the big button on its card.
+  const nextStepFor = (order: Order): { label: string; status: string; className: string } | null => {
+    const s = (order.status || "").toLowerCase();
+    if (s === "pending") return { label: "Accept order", status: "received", className: "bg-orange-600 hover:bg-orange-700" };
+    if (s === "received" || s === "acknowledged") return { label: "Start preparing", status: "preparing", className: "bg-orange-600 hover:bg-orange-700" };
+    if (s === "preparing") return { label: "Mark ready", status: "ready", className: "bg-blue-700 hover:bg-blue-800" };
+    if (s === "ready" || s === "out_for_delivery") return { label: "Mark delivered", status: "delivered", className: "bg-green-700 hover:bg-green-800" };
+    return null;
+  };
+  const minutesAgoLabel = (createdAt?: string) => {
+    if (!createdAt) return "";
+    const minutes = Math.max(0, Math.round((Date.now() - new Date(createdAt).getTime()) / 60000));
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return `${minutes} min ago`;
+    const hours = Math.floor(minutes / 60);
+    return `${hours} h ${minutes % 60} min ago`;
+  };
+  const BOARD_SECTIONS = [
+    { key: "new" as const, title: "New", hint: "Accept and start", dot: "bg-orange-600" },
+    { key: "preparing" as const, title: "Preparing", hint: "In the kitchen", dot: "bg-blue-700" },
+    { key: "ready" as const, title: "Ready", hint: "Hand over or send with a rider", dot: "bg-green-700" },
+    { key: "other" as const, title: "Other", hint: "Any other status", dot: "bg-gray-400" },
+  ];
+  const boardCounts = {
+    all: orders.length,
+    new: orders.filter((o) => statusGroupOf(o.status) === "new").length,
+    preparing: orders.filter((o) => statusGroupOf(o.status) === "preparing").length,
+    ready: orders.filter((o) => statusGroupOf(o.status) === "ready").length,
+  };
+  const BOARD_FILTERS = [
+    { key: "all" as const, label: "All" },
+    { key: "new" as const, label: "New" },
+    { key: "preparing" as const, label: "Preparing" },
+    { key: "ready" as const, label: "Ready" },
+  ];
 
-            <div className="hidden md:flex items-center gap-3 lg:gap-5">
-              <button className="h-10 px-4 rounded-xl border border-gray-200 bg-white inline-flex items-center gap-2 text-sm font-semibold text-gray-700">
-                <MapPin className="h-4 w-4 text-gray-500" />
-                <span>Main Branch</span>
-                <ChevronDown className="h-4 w-4 text-gray-500" />
-              </button>
-              <div className="h-10 px-4 rounded-xl bg-green-50 text-green-700 inline-flex items-center gap-2 text-sm font-semibold border border-green-100">
-                <span className="h-2.5 w-2.5 rounded-full bg-green-500" />
-                <span>Online</span>
-              </div>
-            </div>
+  // ---- Side menu: every screen, grouped and labelled ----
+  const NAV_GROUPS = [
+    {
+      title: "Kitchen — now",
+      items: [
+        { value: "orders", label: "Orders board", icon: LayoutGrid, badge: boardCounts.new },
+        { value: "messages", label: "Messages", icon: MessageSquare, badge: notificationSystem.notifications.newMessages },
+      ],
+    },
+    {
+      title: "Past orders & people",
+      items: [
+        { value: "completed", label: "Completed (calendar)", icon: CalendarDays, badge: 0 },
+        { value: "history", label: "Delivery history", icon: Clock, badge: 0 },
+        { value: "customers", label: "Customers", icon: Users, badge: 0 },
+        { value: "analytics", label: "Sales reports", icon: BarChart3, badge: 0 },
+      ],
+    },
+    {
+      title: "Menu",
+      items: [
+        { value: "products", label: "Menu items", icon: Utensils, badge: 0 },
+        { value: "addons", label: "Add-ons & extras", icon: PlusCircle, badge: 0 },
+        { value: "combos", label: "Combo deals", icon: Package, badge: 0 },
+      ],
+    },
+    {
+      title: "Settings",
+      items: [{ value: "config", label: "Shop settings", icon: Settings, badge: 0 }],
+    },
+  ];
 
-            <div className="flex items-center gap-2 sm:gap-3">
-              <button className="relative h-10 w-10 rounded-xl border border-gray-200 text-gray-600 hover:bg-gray-50 inline-flex items-center justify-center">
-                <Bell className="h-5 w-5" />
-                <span className="absolute -top-1 -right-1 h-5 min-w-[20px] rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center px-1">{notificationSystem.notifications.newOrders + notificationSystem.notifications.newMessages}</span>
-              </button>
-              <button className="hidden sm:inline-flex h-10 px-4 rounded-xl bg-green-600 text-white font-semibold items-center gap-2 hover:bg-green-700">
-                <Plus className="h-4 w-4" />
-                <span>New Order</span>
-              </button>
-              <button
-                onClick={() => {
-                  const ok = window.confirm(
-                    "Sign out of the kitchen dashboard?\n\nNew orders won't ring on this device until someone signs in again with the API key."
-                  );
-                  if (ok) handleLogout();
-                }}
-                className="h-10 w-10 sm:w-auto sm:px-3 rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50 inline-flex items-center justify-center gap-2"
-                title="Sign out of the kitchen dashboard"
-                aria-label="Sign out"
-              >
-                <UserCircle2 className="h-5 w-5" />
-                <span className="hidden sm:inline text-sm font-semibold">Sign out</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-3 flex items-center justify-between gap-2 text-xs sm:text-sm text-gray-500">
-            <span>{orders.length} active orders</span>
-            <div className="flex items-center gap-2">
-              <RealTimeIndicator isConnected={isLiveEventsConnected || isPolling} lastUpdate={lastFetch || new Date()} isPolling={isPolling} />
-              <Button
-                onClick={handleManualRefresh}
-                variant="outline"
-                size="sm"
-                className="h-8 border-green-200 text-green-700 hover:bg-green-50"
-                disabled={isPolling}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 mr-1 ${isPolling ? 'animate-spin' : ''}`} />
-                {refreshSuccess ? 'Refreshed' : 'Refresh'}
-              </Button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Navigation Tabs */}
-      <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
-        <div className="overflow-x-auto scrollbar-hide mb-2 sm:mb-3 md:mb-4 lg:mb-6">
-          <TabsList className="flex w-full gap-1 sm:gap-2 md:gap-3 min-w-max h-12 sm:h-14 rounded-xl border border-gray-200 bg-white px-2 shadow-sm">
-            <TabsTrigger value="orders" className="flex items-center gap-1 sm:gap-2 relative text-xs sm:text-sm px-3 sm:px-4 py-3 sm:py-4 touch-manipulation flex-shrink-0 h-full">
-              <Utensils className="h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0" />
-              <span className="hidden xs:inline truncate">Active Orders</span>
-            <NotificationBadge count={notificationSystem.notifications.newOrders} />
-          </TabsTrigger>
-            <TabsTrigger value="customers" className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm px-3 sm:px-4 py-3 sm:py-4 touch-manipulation flex-shrink-0 h-full">
-              <Users className="h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0" />
-              <span className="hidden xs:inline truncate">Customers</span>
-          </TabsTrigger>
-            <TabsTrigger value="messages" className="flex items-center gap-1 sm:gap-2 relative text-xs sm:text-sm px-3 sm:px-4 py-3 sm:py-4 touch-manipulation flex-shrink-0 h-full">
-              <MessageSquare className="h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0" />
-              <span className="hidden xs:inline truncate">Messages</span>
-            <NotificationBadge count={notificationSystem.notifications.newMessages} />
-          </TabsTrigger>
-            <TabsTrigger value="analytics" className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm px-3 sm:px-4 py-3 sm:py-4 touch-manipulation flex-shrink-0 h-full">
-              <BarChart3 className="h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0" />
-              <span className="hidden xs:inline truncate">Reports</span>
-          </TabsTrigger>
-            <TabsTrigger value="products" className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm px-3 sm:px-4 py-3 sm:py-4 touch-manipulation flex-shrink-0 h-full">
-              <ClipboardList className="h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0" />
-              <span className="hidden xs:inline truncate">Menu</span>
-          </TabsTrigger>
-            <TabsTrigger value="completed" className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm px-3 sm:px-4 py-3 sm:py-4 touch-manipulation flex-shrink-0 h-full">
-              <Archive className="h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0" />
-              <span className="hidden xs:inline truncate">Inventory</span>
-          </TabsTrigger>
-            <TabsTrigger value="history" className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm px-3 sm:px-4 py-3 sm:py-4 touch-manipulation flex-shrink-0 h-full">
-              <Clock className="h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0" />
-              <span className="hidden xs:inline truncate">History</span>
-          </TabsTrigger>
-            <TabsTrigger value="addons" className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm px-3 sm:px-4 py-3 sm:py-4 touch-manipulation flex-shrink-0 h-full">
-              <Truck className="h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0" />
-              <span className="hidden xs:inline truncate">Deliveries</span>
-          </TabsTrigger>
-            <TabsTrigger value="combos" className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm px-3 sm:px-4 py-3 sm:py-4 touch-manipulation flex-shrink-0 h-full">
-              <Package className="h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0" />
-              <span className="hidden xs:inline truncate">Combos</span>
-          </TabsTrigger>
-            <TabsTrigger value="config" className="flex items-center gap-1 sm:gap-2 text-xs sm:text-sm px-3 sm:px-4 py-3 sm:py-4 touch-manipulation flex-shrink-0 h-full">
-              <Settings className="h-4 w-4 sm:h-5 sm:w-5 flex-shrink-0" />
-              <span className="hidden xs:inline truncate">Settings</span>
-          </TabsTrigger>
-        </TabsList>
-        </div>
-
-        {/* Orders Tab */}
-        <TabsContent value="orders">
-          {ordersLoading ? (
-            <div className="flex items-center justify-center h-64">
-              <div className="text-center">
-                <RefreshCw className="h-8 w-8 animate-spin mx-auto mb-2 text-orange-500" />
-                <p className="text-gray-600">Loading orders...</p>
-              </div>
-            </div>
-          ) : orders.length === 0 ? (
-            <div className="rounded-2xl border border-gray-200 bg-white shadow-sm p-10 sm:p-14 text-center">
-              <div className="mx-auto mb-5 h-24 w-24 rounded-2xl bg-green-50 border border-green-100 flex items-center justify-center">
-                <ClipboardList className="h-12 w-12 text-green-500" />
-              </div>
-              <h3 className="text-3xl font-bold text-gray-900 mb-2">No active orders</h3>
-              <p className="text-gray-500 mb-7">New orders from customers will appear here automatically.</p>
-              <Button
-                variant="outline"
-                className="border-green-300 text-green-700 hover:bg-green-50"
-                onClick={() => setActiveTab("history")}
-              >
-                <Clock className="h-4 w-4 mr-2" />
-                View Order History
-              </Button>
-            </div>
-          ) : (
-            <div className="relative">
-              {/* Bulk Update Button for Pending Orders */}
-              {orders.some(order => order.status.toLowerCase() === "pending") && (
-                <div className="flex items-center justify-center mb-3 sm:mb-4">
-                  <Button
-                    onClick={bulkUpdatePendingOrders}
-                    disabled={bulkUpdating}
-                    className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white shadow-lg hover:shadow-xl transition-all duration-300 transform hover:scale-105 active:scale-95 disabled:scale-100 disabled:opacity-50 flex items-center gap-2 px-4 py-2 text-sm sm:text-base"
-                  >
-                    {bulkUpdating ? (
-                      <>
-                        <RefreshCw className="h-4 w-4 animate-spin" />
-                        <span>Updating...</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>🔄</span>
-                        <span>Update All Pending Orders to Received</span>
-                      </>
-                    )}
-                  </Button>
-                </div>
-              )}
-              
-              {/* Success/Error Messages */}
-              {successMessage && (
-                <div className="mb-3 sm:mb-4 p-3 bg-green-50 border border-green-200 rounded-lg text-center">
-                  <p className="text-green-700 text-sm font-medium">{successMessage}</p>
-                </div>
-              )}
-              {error && (
-                <div className="mb-3 sm:mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-center">
-                  <p className="text-red-700 text-sm font-medium">{error}</p>
-                </div>
-              )}
-              
-              {/* Orders Count */}
-              <div className="flex items-center justify-center mb-2 sm:mb-3 md:mb-4">
-                <div className="text-xs sm:text-sm text-gray-600 text-center px-3 py-2 bg-white/80 backdrop-blur-sm rounded-lg shadow-sm flex items-center gap-2">
-                  <span>{Math.min(visibleOrders.length, orders.length)} of {orders.length} active orders</span>
-                  {isPolling && (
-                    <RefreshCw className="h-3 w-3 animate-spin text-green-500" />
-                  )}
-                </div>
-              </div>
-
-              {/* Responsive Grid Display */}
-              <div className="grid grid-cols-1 sm:grid-cols-1 md:grid-cols-2 lg:grid-cols-2 xl:grid-cols-2 2xl:grid-cols-3 gap-4 sm:gap-6 md:gap-8">
-                {visibleOrders.map((order, index) => {
+  const renderOrderCard = (order: Order, index: number) => {
                   const spiceLevel = getSpiceLevel(order.spice_level);
                   const animationDelay = index * 0.1; // Stagger the animations
 
@@ -1963,42 +1857,61 @@ ${receiverAddressSection}`;
                       key={order.id}
                       className="w-full max-w-lg sm:max-w-xl md:max-w-2xl lg:max-w-none shadow-xl border-2 border-gray-200 bg-gradient-to-br from-white to-gray-50 relative rounded-xl overflow-hidden touch-manipulation"
                     >
-                      {/* Zoom Button - Top Left */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          openOrderModal(order);
-                        }}
-                        className="absolute top-2 left-2 sm:top-3 sm:left-3 h-8 w-8 sm:h-9 sm:w-9 p-0 rounded-lg bg-gradient-to-br from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white flex items-center justify-center transition-all duration-200 touch-manipulation shadow-lg hover:shadow-xl active:scale-95 z-10 cursor-pointer"
-                        title="View full order details (Click to zoom)"
-                      >
-                        <ZoomIn className="h-4 w-4 sm:h-4 sm:w-4" />
-                      </button>
-                      
-                      {/* Quick "mark delivered" - Top Right. This completes the order, so it asks first. */}
-                      <button
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          const ok = window.confirm(
-                            `Mark order #${order.id} as delivered?\n\nIt will leave the active orders board.`
+                      <CardHeader className="p-5 sm:p-6 bg-gradient-to-r from-gray-50 to-white border-b-2 border-gray-200">
+                        {/* Status, the one big next-step button, then labelled secondary actions */}
+                        {(() => {
+                          const step = nextStepFor(order);
+                          const busy = updatingOrders.has(order.id);
+                          return (
+                            <div className="mb-5 flex flex-col gap-3">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className={`inline-flex items-center rounded-full px-3 py-1 text-sm font-bold ${statusChipClass(order.status)}`}>
+                                  {STATUS_LABEL[(order.status || "").toLowerCase()] || order.status}
+                                </span>
+                                <span className="text-sm font-semibold text-gray-600">{minutesAgoLabel(order.created_at)}</span>
+                              </div>
+                              {step && (
+                                <button
+                                  onClick={() => updateOrderStatus(order.id, step.status)}
+                                  disabled={busy}
+                                  className={`w-full min-h-[60px] rounded-xl px-6 text-lg font-bold text-white shadow-md transition-colors disabled:opacity-60 touch-manipulation ${step.className}`}
+                                >
+                                  {busy ? "Updating…" : step.label}
+                                </button>
+                              )}
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <button
+                                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); openOrderModal(order); }}
+                                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-3 text-[15px] font-semibold text-gray-800 hover:bg-gray-50"
+                                >
+                                  <ZoomIn className="h-5 w-5" aria-hidden="true" />
+                                  Details
+                                </button>
+                                {token && (
+                                  <button
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setChatWidgetState({ open: true, waId: order.wa_id, customerName: order.profile_name, orderId: order.id });
+                                    }}
+                                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-3 text-[15px] font-semibold text-gray-800 hover:bg-gray-50"
+                                  >
+                                    <MessageSquare className="h-5 w-5" aria-hidden="true" />
+                                    Chat
+                                  </button>
+                                )}
+                                <OrderStatusDialog
+                                  orderId={order.id}
+                                  currentStatus={order.status}
+                                  customerName={order.profile_name}
+                                  phoneNumber={order.wa_id}
+                                  token={token}
+                                  onStatusUpdated={handleOrderStatusUpdated}
+                                />
+                              </div>
+                            </div>
                           );
-                          if (ok) closeOrder(order.id);
-                        }}
-                        disabled={updatingOrders.has(order.id)}
-                        className="absolute top-2 right-2 sm:top-3 sm:right-3 h-8 w-8 sm:h-9 sm:w-9 p-0 rounded-md hover:bg-green-100 hover:text-green-700 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 touch-manipulation bg-white shadow-md border-2 border-green-200 text-green-700 z-10"
-                        title={`Mark order #${order.id} as delivered`}
-                        aria-label={`Mark order #${order.id} as delivered`}
-                      >
-                        {updatingOrders.has(order.id) ? (
-                          <span className="animate-spin text-green-700 text-sm">⏳</span>
-                        ) : (
-                          <CheckCircle className="h-4 w-4 sm:h-5 sm:w-5" />
-                        )}
-                      </button>
-
-                      <CardHeader className="pb-6 sm:pb-7 md:pb-8 pl-20 sm:pl-24 md:pl-28 pr-20 sm:pr-24 md:pr-28 bg-gradient-to-r from-gray-50 to-white border-b-2 border-gray-200 p-6 sm:p-7 md:p-8">
+                        })()}
                         <div className="flex flex-col gap-3 sm:gap-4 mb-4 sm:mb-5">
                           <div className="flex items-center justify-between">
                             <div className="flex items-center gap-3 sm:gap-4">
@@ -2092,26 +2005,6 @@ ${receiverAddressSection}`;
                                       <Badge className="bg-orange-600 text-white font-semibold">CUSTOMER HERE</Badge>
                                     )}
                                   </div>
-                                )}
-                                {/* Chat with Customer Button - Always Show */}
-                                {token && (
-                                  <button
-                                    onClick={(e) => {
-                                      e.preventDefault();
-                                      e.stopPropagation();
-                                      setChatWidgetState({ 
-                                        open: true, 
-                                        waId: order.wa_id, 
-                                        customerName: order.profile_name,
-                                        orderId: order.id,
-                                      });
-                                    }}
-                                    className="inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-semibold text-white bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 rounded-lg transition-all duration-200 shadow-md hover:shadow-lg active:scale-95 touch-manipulation min-h-[48px] min-w-[140px]"
-                                    title="Chat with Customer"
-                                  >
-                                    <MessageSquare className="h-5 w-5" />
-                                    <span>Chat with Customer</span>
-                                  </button>
                                 )}
                                 
                               </div>
@@ -2700,91 +2593,256 @@ ${receiverAddressSection}`;
                           </div>
                         )}
 
-                        {/* Action Buttons */}
-                        <div className="bg-gradient-to-r from-gray-50 to-white p-6 sm:p-7 rounded-xl border-2 border-gray-200 shadow-sm">
-                          <div className="flex items-center gap-3 mb-3">
-                            <div className="w-6 h-6 bg-blue-100 rounded-full flex items-center justify-center">
-                              <span className="text-sm">⚡</span>
-                            </div>
-                            <h4 className="font-bold text-base sm:text-lg text-gray-900">Order Actions</h4>
-                          </div>
-                          
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
-                            <OrderStatusDialog
-                              orderId={order.id}
-                              currentStatus={order.status}
-                              customerName={order.profile_name}
-                              phoneNumber={order.wa_id}
-                              token={token}
-                              onStatusUpdated={handleOrderStatusUpdated}
-                            />
-
-                            {order.status.toLowerCase() === "received" && (
-                              <button
-                                onClick={() => updateOrderStatus(order.id, "preparing")}
-                                disabled={updatingOrders.has(order.id)}
-                                className="w-full inline-flex items-center justify-center gap-3 whitespace-nowrap rounded-xl text-base sm:text-lg font-bold ring-offset-background transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-gradient-to-r from-orange-500 to-orange-600 text-white hover:from-orange-600 hover:to-orange-700 active:scale-95 disabled:scale-100 h-12 sm:h-14 px-6 sm:px-8 shadow-lg hover:shadow-xl touch-manipulation"
-                              >
-                                {updatingOrders.has(order.id) ? (
-                                  <span className="animate-spin text-lg">⏳</span>
-                                ) : (
-                                  <span className="text-xl">🔥</span>
-                                )}
-                                <span className="hidden xs:inline">{updatingOrders.has(order.id) ? "Updating..." : "Start Prep"}</span>
-                                <span className="xs:hidden">{updatingOrders.has(order.id) ? "..." : "Prep"}</span>
-                              </button>
-                            )}
-
-                            {order.status.toLowerCase() === "preparing" && (
-                              <button
-                                onClick={() => updateOrderStatus(order.id, "ready")}
-                                disabled={updatingOrders.has(order.id)}
-                                className="w-full inline-flex items-center justify-center gap-3 whitespace-nowrap rounded-xl text-base sm:text-lg font-bold ring-offset-background transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-gradient-to-r from-green-600 to-green-700 text-white hover:from-green-700 hover:to-green-800 active:scale-95 disabled:scale-100 h-12 sm:h-14 px-6 sm:px-8 shadow-lg hover:shadow-xl touch-manipulation"
-                              >
-                                {updatingOrders.has(order.id) ? (
-                                  <span className="animate-spin text-lg">⏳</span>
-                                ) : (
-                                  <span className="text-xl">✅</span>
-                                )}
-                                <span className="hidden xs:inline">{updatingOrders.has(order.id) ? "Updating..." : "Mark Ready"}</span>
-                                <span className="xs:hidden">{updatingOrders.has(order.id) ? "..." : "Ready"}</span>
-                              </button>
-                            )}
-
-                            {order.status.toLowerCase() === "ready" && (
-                              <button
-                                onClick={() => updateOrderStatus(order.id, "delivered")}
-                                disabled={updatingOrders.has(order.id)}
-                                className="w-full inline-flex items-center justify-center gap-3 whitespace-nowrap rounded-xl text-base sm:text-lg font-bold ring-offset-background transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-gradient-to-r from-emerald-500 via-green-500 to-teal-500 text-white hover:from-emerald-600 hover:via-green-600 hover:to-teal-600 active:scale-95 disabled:scale-100 h-12 sm:h-14 px-6 sm:px-8 shadow-xl hover:shadow-2xl touch-manipulation relative overflow-hidden group"
-                              >
-                                {/* Animated background effect */}
-                                <div className="absolute inset-0 bg-gradient-to-r from-white/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 transform -skew-x-12 -translate-x-full group-hover:translate-x-full"></div>
-                                
-                                {updatingOrders.has(order.id) ? (
-                                  <span className="animate-spin text-lg relative z-10">⏳</span>
-                                ) : (
-                                  <span className="text-xl relative z-10">✅</span>
-                                )}
-                                <span className="hidden xs:inline relative z-10">{updatingOrders.has(order.id) ? "Updating..." : "Mark as Delivered"}</span>
-                                <span className="xs:hidden relative z-10">{updatingOrders.has(order.id) ? "..." : "Delivered"}</span>
-                                
-                                {/* Success checkmark animation */}
-                                {!updatingOrders.has(order.id) && (
-                                  <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-300">
-                                    <div className="w-6 h-6 border-2 border-white rounded-full flex items-center justify-center">
-                                      <div className="w-2 h-2 bg-white rounded-full"></div>
-                                    </div>
-                                  </div>
-                                )}
-                              </button>
-                            )}
-                          </div>
-                        </div>
                       </CardContent>
                     </Card>
                   );
+  };
+
+  return (
+    <div className="min-h-screen bg-[#f5f7fb] p-2 sm:p-3 md:p-4">
+      {/* Header */}
+      <div className="mb-3 sm:mb-4 md:mb-5">
+        <div className="rounded-2xl border border-gray-200 bg-white px-3 sm:px-5 py-3 sm:py-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+            <div className="flex items-center gap-3 sm:gap-5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen((open) => !open)}
+                aria-expanded={sidebarOpen}
+                aria-label={sidebarOpen ? "Hide menu" : "Show menu"}
+                className="md:hidden h-11 px-3 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 inline-flex items-center justify-center gap-2 text-sm font-semibold"
+              >
+                <Menu className="h-5 w-5" aria-hidden="true" />
+                Menu
+              </button>
+              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+                <img
+                  src="/logo.png"
+                  alt="KBL Bites Logo"
+                  className="w-8 h-8 sm:w-10 sm:h-10 object-contain"
+                />
+                <div className="min-w-0 hidden sm:block">
+                  <h1 className="text-xl sm:text-2xl font-extrabold text-green-600 leading-tight whitespace-nowrap">KBL Bites</h1>
+                  <p className="hidden lg:block text-[10px] sm:text-xs text-gray-500 font-semibold tracking-wide uppercase truncate">QUICK • FRESH • SATISFYING</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="hidden xl:flex items-center gap-3 lg:gap-5">
+              <div className="h-10 px-4 rounded-xl border border-gray-200 bg-white inline-flex items-center gap-2 text-sm font-semibold text-gray-700">
+                <MapPin className="h-4 w-4 text-gray-500" aria-hidden="true" />
+                <span>Branch: Main Branch</span>
+              </div>
+              <div className="h-10 px-4 rounded-xl bg-green-50 text-green-700 inline-flex items-center gap-2 text-sm font-semibold border border-green-100">
+                <span className="h-2.5 w-2.5 rounded-full bg-green-500" />
+                <span>Online</span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 sm:gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  // Go where the alert is: messages first if there are unread ones, otherwise the orders board.
+                  handleTabChange(notificationSystem.notifications.newMessages > 0 ? "messages" : "orders");
+                }}
+                className="h-10 px-3 rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50 inline-flex items-center justify-center gap-2 text-sm font-semibold"
+                title="New orders and messages"
+              >
+                <Bell className="h-5 w-5" aria-hidden="true" />
+                <span>Alerts</span>
+                <span className="h-5 min-w-[20px] rounded-full bg-red-600 text-white text-[11px] font-bold flex items-center justify-center px-1">{notificationSystem.notifications.newOrders + notificationSystem.notifications.newMessages}</span>
+              </button>
+              <button className="hidden lg:inline-flex h-10 px-4 rounded-xl bg-green-600 text-white font-semibold items-center gap-2 hover:bg-green-700">
+                <Plus className="h-4 w-4" />
+                <span>New Order</span>
+              </button>
+              <button
+                onClick={() => {
+                  const ok = window.confirm(
+                    "Sign out of the kitchen dashboard?\n\nNew orders won't ring on this device until someone signs in again with the API key."
+                  );
+                  if (ok) handleLogout();
+                }}
+                className="h-10 px-3 rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50 inline-flex items-center justify-center gap-2 whitespace-nowrap"
+                title="Sign out of the kitchen dashboard"
+                aria-label="Sign out"
+              >
+                <UserCircle2 className="h-5 w-5" />
+                <span className="text-sm font-semibold">Sign out</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-gray-500">
+            <span className="whitespace-nowrap">{orders.length} active orders</span>
+            <div className="flex items-center gap-2">
+              <RealTimeIndicator isConnected={isLiveEventsConnected || isPolling} lastUpdate={lastFetch || new Date()} isPolling={isPolling} />
+              <Button
+                onClick={handleManualRefresh}
+                variant="outline"
+                size="sm"
+                className="h-8 border-green-200 text-green-700 hover:bg-green-50"
+                disabled={isPolling}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 mr-1 ${isPolling ? 'animate-spin' : ''}`} />
+                {refreshSuccess ? 'Up to date' : 'Refresh now'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Main area: labelled side menu + the selected screen */}
+      <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
+        <div className="flex flex-col md:flex-row gap-3 md:gap-4 items-start">
+          <nav
+            aria-label="Main"
+            className={`${sidebarOpen ? "block" : "hidden"} md:block w-full md:w-60 lg:w-64 flex-shrink-0 rounded-2xl border border-gray-200 bg-white p-2 shadow-sm md:sticky md:top-4`}
+          >
+            {NAV_GROUPS.map((group) => (
+              <div key={group.title} className="mb-1 last:mb-0">
+                <div className="px-3 pt-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-gray-500">{group.title}</div>
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.value;
+                  return (
+                    <button
+                      key={item.value}
+                      type="button"
+                      onClick={() => {
+                        handleTabChange(item.value);
+                        setSidebarOpen(false);
+                      }}
+                      aria-current={active ? "page" : undefined}
+                      className={`w-full flex items-center gap-3 min-h-[48px] px-3 rounded-xl text-[15px] font-semibold text-left transition-colors ${
+                        active ? "bg-green-50 text-green-800 ring-1 ring-green-200" : "text-gray-700 hover:bg-gray-50"
+                      }`}
+                    >
+                      <Icon className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+                      <span className="flex-1">{item.label}</span>
+                      {item.badge > 0 && (
+                        <span className="min-w-[24px] h-6 px-1.5 rounded-full bg-orange-600 text-white text-xs font-bold flex items-center justify-center">
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
                 })}
               </div>
+            ))}
+          </nav>
+
+          <main className="flex-1 min-w-0 w-full">
+        {/* Orders Tab */}
+        <TabsContent value="orders">
+          {ordersLoading ? (
+            <div className="flex items-center justify-center h-64">
+              <div className="text-center">
+                <RefreshCw className="h-8 w-8 animate-spin mx-auto mb-2 text-orange-500" />
+                <p className="text-gray-600">Loading orders...</p>
+              </div>
+            </div>
+          ) : orders.length === 0 ? (
+            <div className="rounded-2xl border border-gray-200 bg-white shadow-sm p-10 sm:p-14 text-center">
+              <div className="mx-auto mb-5 h-24 w-24 rounded-2xl bg-green-50 border border-green-100 flex items-center justify-center">
+                <ClipboardList className="h-12 w-12 text-green-500" />
+              </div>
+              <h3 className="text-3xl font-bold text-gray-900 mb-2">No active orders</h3>
+              <p className="text-gray-500 mb-7">New orders from customers will appear here automatically.</p>
+              <Button
+                variant="outline"
+                className="border-green-300 text-green-700 hover:bg-green-50"
+                onClick={() => setActiveTab("history")}
+              >
+                <Clock className="h-4 w-4 mr-2" />
+                View Order History
+              </Button>
+            </div>
+          ) : (
+            <div className="relative">
+              {/* Bulk Update Button for Pending Orders */}
+              {orders.some(order => order.status.toLowerCase() === "pending") && (
+                <div className="flex items-center justify-center mb-3 sm:mb-4">
+                  <Button
+                    onClick={bulkUpdatePendingOrders}
+                    disabled={bulkUpdating}
+                    className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white shadow-lg hover:shadow-xl transition-all duration-300 transform hover:scale-105 active:scale-95 disabled:scale-100 disabled:opacity-50 flex items-center gap-2 px-4 py-2 text-sm sm:text-base"
+                  >
+                    {bulkUpdating ? (
+                      <>
+                        <RefreshCw className="h-4 w-4 animate-spin" />
+                        <span>Updating...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle className="h-5 w-5" aria-hidden="true" />
+                        <span>Accept all new orders ({orders.filter(o => o.status.toLowerCase() === "pending").length})</span>
+                      </>
+                    )}
+                  </Button>
+                </div>
+              )}
+              
+              {/* Success/Error Messages */}
+              {successMessage && (
+                <div className="mb-3 sm:mb-4 p-3 bg-green-50 border border-green-200 rounded-lg text-center">
+                  <p className="text-green-700 text-sm font-medium">{successMessage}</p>
+                </div>
+              )}
+              {error && (
+                <div className="mb-3 sm:mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-center">
+                  <p className="text-red-700 text-sm font-medium">{error}</p>
+                </div>
+              )}
+              
+              {/* Board title and filter */}
+              <div className="flex flex-wrap items-center gap-2 mb-5">
+                <h2 className="text-2xl font-extrabold text-gray-900 mr-2">Orders board</h2>
+                <span className="sr-only">Show</span>
+                {BOARD_FILTERS.map((f) => (
+                  <button
+                    key={f.key}
+                    type="button"
+                    onClick={() => setOrderFilter(f.key)}
+                    aria-pressed={orderFilter === f.key}
+                    className={`min-h-[44px] rounded-xl border px-4 text-sm font-semibold ${
+                      orderFilter === f.key ? "border-green-700 bg-green-700 text-white" : "border-gray-300 bg-white text-gray-800 hover:bg-gray-50"
+                    }`}
+                  >
+                    {f.label} ({boardCounts[f.key]})
+                  </button>
+                ))}
+                {isPolling && (
+                  <span className="inline-flex items-center gap-1 text-sm text-gray-500">
+                    <RefreshCw className="h-4 w-4 animate-spin text-green-600" aria-hidden="true" />
+                    Updating…
+                  </span>
+                )}
+              </div>
+
+              {/* Orders grouped by step: New, Preparing, Ready */}
+              {BOARD_SECTIONS.filter((section) => orderFilter === "all" || orderFilter === section.key).map((section) => {
+                const sectionOrders = visibleOrders.filter((o) => statusGroupOf(o.status) === section.key);
+                if (section.key === "other" && sectionOrders.length === 0) return null;
+                return (
+                  <section key={section.key} className="mb-8" aria-label={section.title}>
+                    <div className="flex flex-wrap items-center gap-3 mb-3">
+                      <span className={`h-3 w-3 rounded-full ${section.dot}`} aria-hidden="true" />
+                      <h3 className="text-xl font-extrabold text-gray-900">{section.title}</h3>
+                      <span className="rounded-full bg-white border border-gray-200 px-2.5 py-0.5 text-sm font-bold text-gray-800">{sectionOrders.length}</span>
+                      <span className="text-sm text-gray-500">{section.hint}</span>
+                    </div>
+                    {sectionOrders.length === 0 ? (
+                      <div className="rounded-xl border-2 border-dashed border-gray-200 bg-white/60 p-6 text-center text-gray-500">No orders here</div>
+                    ) : (
+                      <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 sm:gap-6">
+                        {sectionOrders.map((order, index) => renderOrderCard(order, index))}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
 
               <LoadMoreButton
                 onClick={() => setVisibleOrderCount((current) => current + ORDERS_VISIBLE_PAGE_SIZE)}
@@ -2842,6 +2900,8 @@ ${receiverAddressSection}`;
         <TabsContent value="history">
           <DeliveredOrdersView token={token} />
         </TabsContent>
+          </main>
+        </div>
         </Tabs>
 
         {/* Order Detail Modal - Always use latest order data from orders array */}
