@@ -128,7 +128,9 @@ export async function GET(request: NextRequest) {
               body: c.message || "",
               is_order: false,
               created_at: c.created_at || new Date().toISOString(),
-              direction: "inbound",
+              // Older backends don't send is_from_customer; then we can only assume "inbound"
+              // and the dashboard filters out its own recent replies instead.
+              direction: c.is_from_customer === false ? "outbound" : "inbound",
             }))
             summaryConversationFetchSucceeded = true
           }
@@ -194,7 +196,13 @@ export async function GET(request: NextRequest) {
         console.log("⚠️ Messages response is not JSON, using empty array")
         data = { messages: [], count: 0 }
       }
-      const legacyMessages = Array.isArray(data.messages) ? data.messages : []
+      // The WhatsApp log has no direction field: a kitchen reply is stored as message_type "sent".
+      // Without this, replies show up as if the customer had sent them.
+      const legacyMessages = (Array.isArray(data.messages) ? data.messages : []).map((m: any) => {
+        if (!m || m.direction) return m
+        const type = String(m.message_type || "").toLowerCase()
+        return { ...m, direction: type === "sent" || type === "outbound" ? "outbound" : "inbound" }
+      })
       const strictLegacyMessages = wa_id
         ? legacyMessages.filter((m: any) => normalizeWaId(m?.wa_id) === requestedWaIdNormalized)
         : legacyMessages
@@ -203,11 +211,21 @@ export async function GET(request: NextRequest) {
 
       if (appChatMessages.length > 0) {
         const merged = [...strictLegacyMessages, ...appChatMessages]
-        const seen = new Set<string>()
+        // A reply sent from the dashboard is saved both in the WhatsApp log and in the app chat,
+        // with different ids and slightly different times. Treat the same direction + text
+        // within two minutes as one message.
+        const DUPLICATE_WINDOW_MS = 2 * 60 * 1000
+        const kept: any[] = []
         const deduped = merged.filter((m: any) => {
-          const key = `${m.id}-${m.wa_id}-${m.created_at}-${m.direction}-${m.body}`
-          if (seen.has(key)) return false
-          seen.add(key)
+          const body = String(m.body || "").trim()
+          const at = new Date(m.created_at).getTime()
+          const isDuplicate = kept.some((k) =>
+            k.direction === m.direction &&
+            String(k.body || "").trim() === body &&
+            (k.id === m.id || Math.abs(new Date(k.created_at).getTime() - at) <= DUPLICATE_WINDOW_MS)
+          )
+          if (isDuplicate) return false
+          kept.push(m)
           return true
         })
 

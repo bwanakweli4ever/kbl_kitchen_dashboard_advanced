@@ -1,4 +1,5 @@
 "use client"
+import { recordKitchenSent } from "@/lib/sent-messages"
 
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
@@ -28,6 +29,8 @@ export function MessageDialog({ customerName, phoneNumber, token, onMessageSent 
       setSending(true)
       setError(null)
 
+      // Remember it before sending, so the alert watcher never mistakes it for a customer message.
+      recordKitchenSent(phoneNumber, message)
       const response = await fetch("/api/messages", {
         method: "POST",
         headers: {

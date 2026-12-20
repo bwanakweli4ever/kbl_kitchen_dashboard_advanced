@@ -1,4 +1,5 @@
 "use client";
+import { wasSentByKitchenRecently } from "@/lib/sent-messages";
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import {
@@ -1493,6 +1494,9 @@ ${receiverAddressSection}`;
       const messages = Array.isArray(data?.messages) ? data.messages : [];
       const inboundMessages = messages.filter((message: any) => {
         if (!message?.direction || message.direction !== "inbound") return false;
+        // The conversation summary can't always tell a kitchen reply from a customer message,
+        // so skip anything this dashboard just sent.
+        if (wasSentByKitchenRecently(message.wa_id, message.body)) return false;
         if (!message?.wa_id) return false;
         if (message?.is_order) return false;
         if (typeof message.body === "string" && message.body.trim().startsWith("🥪 New order from KBL Bites")) return false;
@@ -1591,7 +1595,7 @@ ${receiverAddressSection}`;
     checkForIncomingMessages();
 
     // Keep fallback polling, but back off when SSE live-events is healthy.
-    const intervalMs = isLiveEventsConnected ? 30000 : 10000;
+    const intervalMs = isLiveEventsConnected ? 60000 : 15000;
     const interval = setInterval(checkForIncomingMessages, intervalMs);
     return () => {
       clearInterval(interval);
@@ -2991,9 +2995,8 @@ ${receiverAddressSection}`;
                     return { ...prev, open };
                   });
                 }}
-                onNewMessage={(message) => {
-                  console.log("New message received:", message);
-                  notificationSystem.triggerNewMessageNotification(1);
+                onNewMessage={() => {
+                  // The message watcher already rang and counted this message; only keep the chat open.
                   setChatWidgetState((prev) => {
                     if (!prev) return prev;
                     return { ...prev, open: true };

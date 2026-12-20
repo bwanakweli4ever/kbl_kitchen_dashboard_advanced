@@ -1,4 +1,6 @@
 "use client"
+import { recordKitchenSent } from "@/lib/sent-messages"
+import { isLiveEventsHealthy } from "@/hooks/use-live-events"
 
 import type React from "react"
 
@@ -43,31 +45,78 @@ const SUPPORT_KEYWORDS = [
   "urgent",
 ]
 
+// Ready-made replies, in the order an order usually goes. Tapping one fills the message box;
+// staff can still edit it before sending.
 const QUICK_MESSAGES = [
   {
+    id: "order-received",
+    label: "Order received",
+    text: "Hello, and thank you for ordering with KBL Bites! We have received your order and will start preparing it shortly.",
+  },
+  {
     id: "payment-reminder",
-    label: "Payment Reminder",
-    text: "Hello! This is a friendly reminder that payment for your order is still pending. Please complete payment so we can proceed quickly. Thank you!",
+    label: "Payment reminder",
+    text: "Hello! This is a gentle reminder that the payment for your order is still pending. Kindly complete it at your convenience so we can proceed with your order. Thank you!",
   },
   {
     id: "payment-confirm",
-    label: "Payment Confirmed",
-    text: "Thank you. We have received your payment and your order is now being prepared.",
+    label: "Payment received",
+    text: "Thank you! We have received your payment, and your order is now being prepared.",
   },
   {
-    id: "feedback-request",
-    label: "Ask Feedback",
-    text: "Thank you for ordering with KBL Bites. We would love your feedback about your experience today.",
-  },
-  {
-    id: "delay-update",
-    label: "Delay Update",
-    text: "Apologies for the delay. Your order is being finalized and will be with you shortly. Thank you for your patience.",
+    id: "preparing",
+    label: "Being prepared",
+    text: "Good news! Our kitchen team is now preparing your order. We will let you know as soon as it is ready.",
   },
   {
     id: "ready-pickup",
-    label: "Ready for Pickup",
-    text: "Your order is ready for pickup. Please collect it at your convenience. Thank you!",
+    label: "Ready for pickup",
+    text: "Your order is ready! You are welcome to collect it at our counter whenever it suits you. Thank you for choosing KBL Bites.",
+  },
+  {
+    id: "rider-on-way",
+    label: "Rider on the way",
+    text: "Your order is on its way! Our rider will be with you shortly. Thank you for your patience.",
+  },
+  {
+    id: "rider-at-door",
+    label: "Rider at your door",
+    text: "Hello! Our rider has arrived at your location with your order. Kindly come out to meet them. Thank you!",
+  },
+  {
+    id: "missed-call",
+    label: "We missed you on call",
+    text: "Hello! We tried to reach you by phone but could not get through. Kindly call us back or reply here when you are available, so we can complete your order. Thank you!",
+  },
+  {
+    id: "confirm-location",
+    label: "Ask for location",
+    text: "Hello! Could you kindly share your exact location or a nearby landmark, so our rider can find you easily? Thank you!",
+  },
+  {
+    id: "delay-update",
+    label: "Sorry for the delay",
+    text: "We sincerely apologise for the delay. Your order is being finalised and will be with you very soon. Thank you for your patience and understanding.",
+  },
+  {
+    id: "item-unavailable",
+    label: "Item unavailable",
+    text: "We are sorry, but one of the items in your order is currently unavailable. Would you like us to replace it with another item, or adjust your order?",
+  },
+  {
+    id: "closed",
+    label: "We are closed",
+    text: "Hello, and thank you for reaching out to KBL Bites! We are currently closed, but we would be delighted to serve you during our opening hours. Thank you for your understanding.",
+  },
+  {
+    id: "feedback-request",
+    label: "Ask for feedback",
+    text: "Thank you for choosing KBL Bites! We hope you enjoyed your meal. We would truly appreciate a moment of your feedback.",
+  },
+  {
+    id: "thank-you",
+    label: "Thank you",
+    text: "Thank you for choosing KBL Bites! We look forward to serving you again soon.",
   },
 ] as const
 
@@ -177,7 +226,8 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
           body: (message.is_order && message.raw_message) ? message.raw_message : (message.body || ""),
           is_order: message.is_order || false,
           created_at: message.created_at || new Date().toISOString(),
-          direction: message.direction || "inbound",
+          direction: message.direction
+            || (["sent", "outbound"].includes(String(message.message_type || "").toLowerCase()) ? "outbound" : "inbound"),
         })).filter((message: Message) => normalizeWaId(message.wa_id) === expectedWaId)
 
         if (requestId !== fetchRequestIdRef.current || currentPhoneRef.current !== phoneNumber) {
@@ -216,7 +266,7 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
             setHasNewMessages(true);
             setNotificationMessage(latestInboundMessage);
             setShowNotification(true);
-            void playNotificationSound()
+            // The dashboard page already rings and counts this message; ringing here too doubled it.
             if (onNewMessage) {
               onNewMessage(latestInboundMessage);
             }
@@ -284,6 +334,8 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
       setSending(true)
       setError(null)
 
+      // Remember it before sending, so the alert watcher never mistakes it for a customer message.
+      recordKitchenSent(phoneNumber, newMessage)
       const response = await fetch("/api/messages", {
         method: "POST",
         headers: {
@@ -360,9 +412,14 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
     void fetchMessagesRef.current()
     const onMessageChanged = () => void fetchMessagesRef.current()
     window.addEventListener(MESSAGE_CHANGED_EVENT, onMessageChanged)
+    // Safety net only: live events already reload the chat the moment a message arrives.
+    let lastFetchAt = Date.now()
     const interval = setInterval(() => {
+      const wanted = isLiveEventsHealthy() ? 15000 : 5000
+      if (Date.now() - lastFetchAt + 500 < wanted) return
+      lastFetchAt = Date.now()
       void fetchMessagesRef.current()
-    }, 3000)
+    }, 2500)
 
     return () => {
       window.removeEventListener(MESSAGE_CHANGED_EVENT, onMessageChanged)
@@ -495,20 +552,20 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
             "bg-white rounded-2xl shadow-2xl border border-gray-200 flex flex-col transition-all duration-300 overflow-hidden",
             isMinimized
               ? "w-full sm:w-80 h-16"
-              : "w-full sm:w-96 h-[calc(100dvh-1rem)] sm:h-[600px] max-h-[calc(100dvh-1rem)]"
+              : "w-full sm:w-[440px] h-[calc(100dvh-1rem)] sm:h-[640px] max-h-[calc(100dvh-1rem)]"
           )}
         >
         {/* Header */}
-        <div className="p-3 sm:p-4 pb-2 border-b bg-gradient-to-r from-green-50 to-emerald-50 flex items-center justify-between rounded-t-2xl">
+        <div className="px-3 py-3 sm:px-4 bg-green-700 text-white flex items-center justify-between gap-2 rounded-t-2xl">
           <div className="flex items-center gap-3 flex-1 min-w-0">
-            <div className="w-10 h-10 bg-green-100 rounded-full flex items-center justify-center flex-shrink-0">
-              <User className="h-5 w-5 text-green-600" />
+            <div className="hidden sm:flex w-10 h-10 bg-white/15 rounded-full items-center justify-center flex-shrink-0">
+              <User className="h-5 w-5 text-white" aria-hidden="true" />
             </div>
             {!isMinimized && (
               <div className="min-w-0 flex-1">
-                <div className="font-semibold text-sm truncate">{customerName}</div>
-                <div className="text-xs text-gray-500 flex items-center gap-1">
-                  <Phone className="h-3 w-3" />
+                <div className="font-bold text-base truncate">{customerName}</div>
+                <div className="text-xs text-green-50 flex items-center gap-1">
+                  <Phone className="h-3 w-3" aria-hidden="true" />
                   <span className="truncate">{phoneNumber}</span>
                 </div>
               </div>
@@ -517,7 +574,7 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
               <div className="flex-1 min-w-0">
                 <div className="font-semibold text-sm truncate">{customerName}</div>
                 {hasNewMessages && (
-                  <div className="flex items-center gap-1 text-xs text-green-600">
+                  <div className="flex items-center gap-1 text-xs text-green-50">
                     <Bell className="h-3 w-3 animate-pulse" />
                     <span>New message</span>
                   </div>
@@ -533,20 +590,20 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
             )}
             <button
               onClick={handleMinimize}
-              className="min-h-[40px] px-2 inline-flex items-center gap-1 hover:bg-gray-200 rounded-lg transition-colors text-sm font-semibold text-gray-700"
+              className="min-h-[40px] px-2.5 inline-flex items-center gap-1 rounded-lg border border-white/60 text-white hover:bg-white/10 transition-colors text-sm font-semibold"
             >
               {isMinimized ? (
-                <Maximize className="h-4 w-4 text-gray-600" aria-hidden="true" />
+                <Maximize className="h-4 w-4" aria-hidden="true" />
               ) : (
-                <Minimize className="h-4 w-4 text-gray-600" aria-hidden="true" />
+                <Minimize className="h-4 w-4" aria-hidden="true" />
               )}
               {isMinimized ? "Expand" : "Shrink"}
             </button>
             <button
               onClick={handleClose}
-              className="min-h-[40px] px-2 inline-flex items-center gap-1 hover:bg-gray-200 rounded-lg transition-colors text-sm font-semibold text-gray-700"
+              className="min-h-[40px] px-2.5 inline-flex items-center gap-1 rounded-lg border border-white/60 text-white hover:bg-white/10 transition-colors text-sm font-semibold"
             >
-              <X className="h-4 w-4 text-gray-600" aria-hidden="true" />
+              <X className="h-4 w-4" aria-hidden="true" />
               Close
             </button>
           </div>
@@ -555,7 +612,7 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
         {/* Messages Area - Only show when not minimized */}
         {!isMinimized && (
           <>
-            <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-4 bg-gradient-to-b from-white to-gray-50/60">
+            <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 bg-[#F4F6F2]">
               {loading && messages.length === 0 ? (
                 <div className="flex items-center justify-center h-32">
                   <div className="text-center">
@@ -590,8 +647,8 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
                         <div className={cn("flex", message.direction === "outbound" ? "justify-end" : "justify-start")}>
                           <div
                             className={cn(
-                              "max-w-[80%] rounded-lg px-3 py-2 text-sm",
-                              message.direction === "outbound" ? "bg-green-500 text-white" : "bg-gray-100 text-gray-900",
+                              "max-w-[85%] rounded-2xl px-3.5 py-2.5 text-[15px] leading-snug shadow-sm",
+                              message.direction === "outbound" ? "bg-green-700 text-white rounded-br-md" : "bg-white text-gray-900 border border-gray-200 rounded-bl-md",
                             )}
                           >
                             {/* Display message - show raw message text AND location if present */}
@@ -696,14 +753,15 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
 
             {/* Message Input */}
             <div className="p-3 sm:p-4 border-t bg-white/95 backdrop-blur sticky bottom-0" style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}>
-              {/* Quick Messages */}
-              <div className="mb-2.5 flex flex-wrap gap-1.5">
+              {/* Quick replies: tap to fill the message box, then edit or send */}
+              <div className="mb-1.5 flex items-baseline justify-between text-[13px] font-semibold text-gray-600"><span>Quick replies ({QUICK_MESSAGES.length})</span><span className="text-xs font-normal text-gray-500">Scroll for more · tap to fill, then Send</span></div>
+              <div className="mb-3 flex flex-wrap gap-1.5 max-h-[120px] overflow-y-auto pr-1">
                 {QUICK_MESSAGES.map((template) => (
                   <button
                     key={template.id}
                     type="button"
                     onClick={() => applyQuickMessage(template.text)}
-                    className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 transition-colors hover:bg-emerald-100"
+                    className="min-h-[36px] rounded-lg border border-gray-300 bg-white px-2.5 text-[13px] font-semibold text-gray-800 transition-colors hover:border-green-600 hover:bg-green-50 disabled:opacity-50"
                     disabled={sending}
                     title={template.text}
                   >
@@ -729,7 +787,8 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
                         sendMessage()
                       }
                     }}
-                    placeholder="Type a message..."
+                    placeholder="Type a message…"
+                    aria-label="Message to customer"
                     className="w-full p-3 border border-gray-300 rounded-xl resize-none focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent text-sm sm:text-base leading-5"
                     rows={1}
                     maxLength={1000}
@@ -747,7 +806,7 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
                       sendMessage()
                     }}
                     disabled={!newMessage.trim() || sending}
-                    className="w-12 h-12 bg-green-500 hover:bg-green-600 disabled:bg-gray-400 disabled:cursor-not-allowed text-white rounded-lg flex items-center justify-center transition-colors focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2"
+                    className="w-12 h-12 bg-green-700 hover:bg-green-800 disabled:bg-gray-400 disabled:cursor-not-allowed text-white rounded-lg flex items-center justify-center transition-colors focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2"
                     style={{
                       pointerEvents: sending || !newMessage.trim() ? "none" : "auto",
                     }}

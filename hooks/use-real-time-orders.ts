@@ -2,6 +2,10 @@
 
 import { useState, useEffect, useRef, useCallback } from "react"
 import { config } from "@/lib/config"
+import { isLiveEventsHealthy } from "@/hooks/use-live-events"
+
+const LIVE_HEALTHY_POLL_MS = 60000 // live stream up: once a minute is enough
+const FALLBACK_TICK_MS = 5000 // how often we decide whether a poll is due
 
 function isWeakCustomerName(value: string | null | undefined) {
   const normalized = (value || "").trim().toLowerCase()
@@ -79,6 +83,10 @@ export function useRealTimeOrders({
 
   // Refs for tracking order changes
   const lastOrderIdsRef = useRef<Set<number>>(new Set())
+  // Every order id already announced, so an order that drops out of a response and comes back
+  // does not ring twice; and a flag so the very first order on an empty board still rings.
+  const announcedOrderIdsRef = useRef<Set<number>>(new Set())
+  const hasLoadedOrdersRef = useRef(false)
   const previousOrdersRef = useRef<Order[]>([])
   const customerHerePlayedRef = useRef<Set<number>>(new Set())
   const lastNetworkErrorLogAtRef = useRef(0)
@@ -219,8 +227,15 @@ export function useRealTimeOrders({
           const currentOrderIds = new Set<number>(activeOrders.map((order: Order) => order.id))
           const previousOrderIds = lastOrderIdsRef.current
 
-          if (previousOrderIds.size > 0) {
-            const newOrderIds = Array.from(currentOrderIds).filter((id: number) => !previousOrderIds.has(id))
+          if (!hasLoadedOrdersRef.current) {
+            // First load: everything already on the board counts as seen.
+            currentOrderIds.forEach((id) => announcedOrderIdsRef.current.add(id))
+            hasLoadedOrdersRef.current = true
+          } else {
+            const newOrderIds = Array.from(currentOrderIds).filter(
+              (id: number) => !previousOrderIds.has(id) && !announcedOrderIdsRef.current.has(id),
+            )
+            newOrderIds.forEach((id) => announcedOrderIdsRef.current.add(id))
             if (newOrderIds.length > 0) {
               const newOrders = activeOrders.filter((order: Order) => newOrderIds.includes(order.id))
               newOrders.forEach((order: Order) => onNewOrder?.(order))
@@ -340,8 +355,17 @@ export function useRealTimeOrders({
       return config.dashboard.pollInterval
     }
 
-    // Set up polling interval
-    intervalRef.current = setInterval(pollOrders, getPollInterval())
+    // Safety-net polling. Live events refresh the board within seconds, so while that stream is
+    // healthy only check once a minute; poll faster only when it is down. This keeps the small
+    // server quiet without missing orders.
+    let lastPollAt = Date.now()
+    intervalRef.current = setInterval(() => {
+      const sinceLast = Date.now() - lastPollAt
+      const wanted = isLiveEventsHealthy() ? LIVE_HEALTHY_POLL_MS : getPollInterval()
+      if (sinceLast + 1000 < wanted) return
+      lastPollAt = Date.now()
+      void pollOrders()
+    }, FALLBACK_TICK_MS)
 
     return () => {
       if (intervalRef.current) {

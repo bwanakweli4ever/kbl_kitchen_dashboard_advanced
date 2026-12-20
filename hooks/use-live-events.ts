@@ -39,8 +39,18 @@ function parseSseChunk(
   }
 }
 
+// Shared, so the polling safety nets elsewhere can slow down while the live stream is working.
+let liveEventsHealthy = false
+export function isLiveEventsHealthy() {
+  return liveEventsHealthy
+}
+
 export function useLiveEvents({ token, isActive, onOrderChanged, onMessageChanged }: LiveEventsOptions) {
-  const [isConnected, setIsConnected] = useState(false)
+  const [isConnected, setIsConnectedState] = useState(false)
+  const setIsConnected = (value: boolean) => {
+    liveEventsHealthy = value
+    setIsConnectedState(value)
+  }
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const stoppedRef = useRef(false)
   const onOrderChangedRef = useRef<typeof onOrderChanged>(onOrderChanged)
