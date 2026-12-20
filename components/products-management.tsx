@@ -67,7 +67,7 @@ interface Product {
   base_price: number
   available: boolean
   sort_order: number
-  /** When false, product is ordered as-is and hidden from Build Your Own */
+  /** When false, product is ordered as-is: no customization in the app (hidden from Build Your Own, recipe locked) */
   build_your_own_enabled?: boolean
 }
 
@@ -791,9 +791,9 @@ export function ProductsManagement({ token }: ProductsManagementProps) {
                           onCheckedChange={(checked) => setProductForm({ ...productForm, build_your_own_enabled: checked })}
                         />
                         <div>
-                          <Label htmlFor="build_your_own_enabled">Enable Build Your Own</Label>
+                          <Label htmlFor="build_your_own_enabled">Allow customization</Label>
                           <p className="text-xs text-muted-foreground mt-0.5">
-                            Turn off for finished items (e.g. Tacos) so customers order them as-is.
+                            Turn off for signature items (e.g. Tacos) so customers order them exactly as the kitchen makes them.
                           </p>
                         </div>
                       </div>
@@ -819,7 +819,7 @@ export function ProductsManagement({ token }: ProductsManagementProps) {
                     <TableHead>Category</TableHead>
                     <TableHead>Price</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead>Build Your Own</TableHead>
+                    <TableHead>Customization</TableHead>
                     <TableHead>Actions</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -858,7 +858,7 @@ export function ProductsManagement({ token }: ProductsManagementProps) {
                       </TableCell>
                       <TableCell>
                         <Badge variant={product.build_your_own_enabled !== false ? "default" : "outline"}>
-                          {product.build_your_own_enabled !== false ? "Enabled" : "As-is"}
+                          {product.build_your_own_enabled !== false ? "Allowed" : "As-is"}
                         </Badge>
                       </TableCell>
                       <TableCell>
