@@ -9,6 +9,7 @@ import { MessageSquare, RefreshCw, User, Clock, Send, MessageCircle, Download } 
 import { ChatWidget } from "./chat-widget"
 import { LoadMoreButton } from "./pagination/load-more"
 import { config } from "@/lib/config"
+import { MESSAGE_CHANGED_EVENT } from "@/hooks/use-live-events"
 
 interface Message {
   id: number
@@ -241,6 +242,14 @@ export function MessagesView({ token }: MessagesViewProps) {
 
     return () => clearTimeout(debounce)
   }, [token, searchTerm, filterType, fetchMessagesPage])
+
+  // Reload the first page as soon as the backend reports a new message.
+  useEffect(() => {
+    if (!token) return
+    const onMessageChanged = () => void fetchMessagesPage(0, true)
+    window.addEventListener(MESSAGE_CHANGED_EVENT, onMessageChanged)
+    return () => window.removeEventListener(MESSAGE_CHANGED_EVENT, onMessageChanged)
+  }, [token, fetchMessagesPage])
 
   const formatDate = (dateStr: string) => {
     try {

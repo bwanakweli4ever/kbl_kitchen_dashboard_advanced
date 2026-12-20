@@ -280,7 +280,8 @@ export function useRealTimeOrders({
   const pollingActiveRef = useRef(false)
   const consecutiveErrorsRef = useRef(0)
   const intervalRef = useRef<NodeJS.Timeout | null>(null)
-  
+  const pendingRefreshRef = useRef(false)
+
   const POLL_DEBOUNCE = 10000 // Minimum 10 seconds between polls
   const MAX_POLL_INTERVAL = 60000 // Maximum 1 minute between polls
   
@@ -309,6 +310,12 @@ export function useRealTimeOrders({
     } finally {
       setIsPolling(false)
       pollingActiveRef.current = false
+    }
+    // A live-event refresh arrived while this poll was running: run it now instead of dropping it.
+    if (pendingRefreshRef.current) {
+      pendingRefreshRef.current = false
+      lastPollTimeRef.current = Date.now()
+      await fetchOrders()
     }
   }, [isActive, token, fetchOrders])
   
@@ -345,10 +352,15 @@ export function useRealTimeOrders({
     }
   }, [isActive, token, pollOrders])
 
-  // Manual refresh with debouncing
-  const refreshOrders = useCallback(async (force: boolean = false) => {
-    if (!token || pollingActiveRef.current) return
-    
+  // Manual refresh with debouncing.
+  // silent = true (live events) updates the board in place without the full-screen "Loading orders…" state.
+  const refreshOrders = useCallback(async (force: boolean = false, silent: boolean = false) => {
+    if (!token) return
+    if (pollingActiveRef.current) {
+      pendingRefreshRef.current = true
+      return
+    }
+
     const now = Date.now()
     if (!force && now - lastPollTimeRef.current < 3000) { // Minimum 3 seconds between manual refreshes (unless forced)
       console.log("Manual refresh skipped - too soon since last fetch")
@@ -359,7 +371,7 @@ export function useRealTimeOrders({
       console.log("🔄 Force refreshing orders (bypassing debounce)...")
     }
     
-    setLoading(true) // Show loading for manual refresh
+    if (!silent) setLoading(true) // Show loading for manual refresh only
     lastPollTimeRef.current = now
     await fetchOrders()
   }, [fetchOrders, token])

@@ -72,7 +72,7 @@ import { OrderDetailModal } from "../components/order-detail-modal";
 import { ChatWidget } from "../components/chat-widget";
 import { LoadMoreButton } from "../components/pagination/load-more";
 import { reverseGeocode } from "@/lib/reverse-geocode";
-import { useLiveEvents } from "../hooks/use-live-events";
+import { useLiveEvents, MESSAGE_CHANGED_EVENT } from "../hooks/use-live-events";
 
 export default function KitchenDashboard() {
   type CouponVerifyState = {
@@ -89,6 +89,7 @@ export default function KitchenDashboard() {
   const COUPON_VERIFY_CACHE_MS = 5 * 60 * 1000;
   const COUPON_VERIFY_COOLDOWN_MS = 60 * 1000;
   const ORDERS_VISIBLE_PAGE_SIZE = 10;
+  const NEW_ORDER_RING_REPEAT_MS = 4000;
 
   const [apiKey, setApiKey] = useState("");
   const [showApiKey, setShowApiKey] = useState(false);
@@ -108,12 +109,14 @@ export default function KitchenDashboard() {
   const [chatWidgetState, setChatWidgetState] = useState<{ open: boolean; waId: string; customerName: string; orderId?: number } | null>(null);
   const [visibleOrderCount, setVisibleOrderCount] = useState(ORDERS_VISIBLE_PAGE_SIZE);
   const [couponVerifyByOrder, setCouponVerifyByOrder] = useState<Record<number, CouponVerifyState>>({});
+  // New orders that keep ringing until a staff member taps "Got it" or the order is started.
+  const [ringingOrderIds, setRingingOrderIds] = useState<number[]>([]);
   const lastSeenInboundByCustomerRef = useRef<Record<string, string>>({});
   const hasInitializedMessageWatcherRef = useRef(false);
   const lastOrderEventRefreshRef = useRef(0);
   const lastMessageEventRefreshRef = useRef(0);
-  const ORDER_EVENT_REFRESH_MIN_MS = 15000;
-  const MESSAGE_EVENT_REFRESH_MIN_MS = 15000;
+  const ORDER_EVENT_REFRESH_MIN_MS = 2000;
+  const MESSAGE_EVENT_REFRESH_MIN_MS = 2000;
 
   const [audio] = useState(() => {
     if (typeof window !== 'undefined' && typeof Audio !== 'undefined') {
@@ -188,19 +191,49 @@ export default function KitchenDashboard() {
   // Notification system
   const notificationSystem = useNotifications({
     token,
-    isActive: isAuthenticated && activeTab === "orders"
+    // Active on every tab, so alerts still ring while staff are on Messages, Products, etc.
+    isActive: isAuthenticated
   });
   const { triggerNewOrderNotification, triggerNewMessageNotification, markAllAsRead } = notificationSystem;
 
   // Real-time orders hook
   const { orders, loading: ordersLoading, lastFetch, isPolling, refreshOrders } = useRealTimeOrders({
     token,
-    isActive: isAuthenticated && activeTab === "orders",
+    // Watch for new orders on every tab, not only while the Orders tab is open.
+    isActive: isAuthenticated,
     onNewOrder: useCallback((order: Order) => {
       triggerNewOrderNotification(1);
+      setRingingOrderIds((prev) => (prev.includes(order.id) ? prev : [...prev, order.id]));
     }, [triggerNewOrderNotification]),
     onOrderUpdate: useCallback(() => {}, [])
   });
+
+  // Stop ringing for orders someone has already started (or that left the board).
+  useEffect(() => {
+    setRingingOrderIds((prev) => {
+      const next = prev.filter((id) => {
+        const order = orders.find((o) => o.id === id);
+        const status = (order?.status || "").toLowerCase();
+        return !!order && (status === "pending" || status === "received");
+      });
+      return next.length === prev.length ? prev : next;
+    });
+  }, [orders]);
+
+  // Repeat the new-order sound every few seconds until it is acknowledged,
+  // so a busy kitchen can't miss a single short beep.
+  const { playNotificationSound } = notificationSystem;
+  useEffect(() => {
+    if (ringingOrderIds.length === 0) return;
+    const interval = setInterval(() => playNotificationSound(), NEW_ORDER_RING_REPEAT_MS);
+    return () => clearInterval(interval);
+  }, [ringingOrderIds.length, playNotificationSound]);
+
+  const acknowledgeNewOrders = useCallback(() => {
+    setRingingOrderIds([]);
+    setActiveTab("orders");
+    notificationSystem.markOrdersAsRead();
+  }, [notificationSystem]);
 
   const visibleOrders = useMemo(() => {
     return orders.slice(0, visibleOrderCount);
@@ -1507,19 +1540,37 @@ ${receiverAddressSection}`;
     }
   }, [token, isAuthenticated, activeTab, triggerNewMessageNotification]);
 
+  // Live events are throttled, never dropped: an event that arrives too soon after the
+  // previous refresh is postponed to the end of the window, so the latest change always lands.
+  const orderEventTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const messageEventTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const handleOrderChangedEvent = useCallback(() => {
-    const now = Date.now();
-    if (now - lastOrderEventRefreshRef.current < ORDER_EVENT_REFRESH_MIN_MS) return;
-    lastOrderEventRefreshRef.current = now;
-    void refreshOrders(true);
+    if (orderEventTimerRef.current) return; // a refresh is already scheduled
+    const wait = Math.max(0, ORDER_EVENT_REFRESH_MIN_MS - (Date.now() - lastOrderEventRefreshRef.current));
+    orderEventTimerRef.current = setTimeout(() => {
+      orderEventTimerRef.current = null;
+      lastOrderEventRefreshRef.current = Date.now();
+      void refreshOrders(true, true);
+    }, wait);
   }, [refreshOrders, ORDER_EVENT_REFRESH_MIN_MS]);
 
   const handleMessageChangedEvent = useCallback(() => {
-    const now = Date.now();
-    if (now - lastMessageEventRefreshRef.current < MESSAGE_EVENT_REFRESH_MIN_MS) return;
-    lastMessageEventRefreshRef.current = now;
-    void checkForIncomingMessages();
+    // Tell any open chat window / Messages screen to reload straight away.
+    window.dispatchEvent(new Event(MESSAGE_CHANGED_EVENT));
+    if (messageEventTimerRef.current) return;
+    const wait = Math.max(0, MESSAGE_EVENT_REFRESH_MIN_MS - (Date.now() - lastMessageEventRefreshRef.current));
+    messageEventTimerRef.current = setTimeout(() => {
+      messageEventTimerRef.current = null;
+      lastMessageEventRefreshRef.current = Date.now();
+      void checkForIncomingMessages();
+    }, wait);
   }, [checkForIncomingMessages, MESSAGE_EVENT_REFRESH_MIN_MS]);
+
+  useEffect(() => () => {
+    if (orderEventTimerRef.current) clearTimeout(orderEventTimerRef.current);
+    if (messageEventTimerRef.current) clearTimeout(messageEventTimerRef.current);
+  }, []);
 
   const { isConnected: isLiveEventsConnected } = useLiveEvents({
     token,
@@ -1534,7 +1585,7 @@ ${receiverAddressSection}`;
     checkForIncomingMessages();
 
     // Keep fallback polling, but back off when SSE live-events is healthy.
-    const intervalMs = isLiveEventsConnected ? 120000 : 30000;
+    const intervalMs = isLiveEventsConnected ? 30000 : 10000;
     const interval = setInterval(checkForIncomingMessages, intervalMs);
     return () => {
       clearInterval(interval);
@@ -1745,12 +1796,18 @@ ${receiverAddressSection}`;
                 <span>New Order</span>
               </button>
               <button
-                onClick={handleLogout}
+                onClick={() => {
+                  const ok = window.confirm(
+                    "Sign out of the kitchen dashboard?\n\nNew orders won't ring on this device until someone signs in again with the API key."
+                  );
+                  if (ok) handleLogout();
+                }}
                 className="h-10 w-10 sm:w-auto sm:px-3 rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50 inline-flex items-center justify-center gap-2"
-                title="Logout"
+                title="Sign out of the kitchen dashboard"
+                aria-label="Sign out"
               >
                 <UserCircle2 className="h-5 w-5" />
-                <span className="hidden sm:inline text-sm font-semibold">Manager</span>
+                <span className="hidden sm:inline text-sm font-semibold">Sign out</span>
               </button>
             </div>
           </div>
@@ -1919,21 +1976,25 @@ ${receiverAddressSection}`;
                         <ZoomIn className="h-4 w-4 sm:h-4 sm:w-4" />
                       </button>
                       
-                      {/* Close Button - Top Right */}
+                      {/* Quick "mark delivered" - Top Right. This completes the order, so it asks first. */}
                       <button
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
-                          closeOrder(order.id);
+                          const ok = window.confirm(
+                            `Mark order #${order.id} as delivered?\n\nIt will leave the active orders board.`
+                          );
+                          if (ok) closeOrder(order.id);
                         }}
                         disabled={updatingOrders.has(order.id)}
-                        className="absolute top-2 right-2 sm:top-3 sm:right-3 h-8 w-8 sm:h-9 sm:w-9 p-0 rounded-md hover:bg-red-100 hover:text-red-600 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 touch-manipulation bg-white shadow-md border-2 border-red-200 z-10"
-                        title="Close order"
+                        className="absolute top-2 right-2 sm:top-3 sm:right-3 h-8 w-8 sm:h-9 sm:w-9 p-0 rounded-md hover:bg-green-100 hover:text-green-700 flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 touch-manipulation bg-white shadow-md border-2 border-green-200 text-green-700 z-10"
+                        title={`Mark order #${order.id} as delivered`}
+                        aria-label={`Mark order #${order.id} as delivered`}
                       >
                         {updatingOrders.has(order.id) ? (
-                          <span className="animate-spin text-red-600 text-sm">⏳</span>
+                          <span className="animate-spin text-green-700 text-sm">⏳</span>
                         ) : (
-                          <X className="h-4 w-4 sm:h-5 sm:w-5" />
+                          <CheckCircle className="h-4 w-4 sm:h-5 sm:w-5" />
                         )}
                       </button>
 
@@ -2811,6 +2872,33 @@ ${receiverAddressSection}`;
           token={token}
         />
         
+        {/* New-order alarm: keeps ringing until someone acknowledges it */}
+        {ringingOrderIds.length > 0 && (
+          <div
+            role="alertdialog"
+            aria-label="New order"
+            className="fixed inset-x-0 top-0 z-[9999] flex justify-center p-3 sm:p-4 pointer-events-none"
+          >
+            <div className="pointer-events-auto w-full max-w-xl rounded-2xl border-4 border-orange-500 bg-white shadow-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center gap-3 sm:gap-4 animate-pulse">
+              <Bell className="h-8 w-8 text-orange-600 flex-shrink-0" aria-hidden="true" />
+              <div className="flex-1 text-center sm:text-left">
+                <div className="text-xl font-black text-orange-600">
+                  {ringingOrderIds.length === 1 ? "New order!" : `${ringingOrderIds.length} new orders!`}
+                </div>
+                <div className="text-sm text-gray-700 font-medium">
+                  Order {ringingOrderIds.map((id) => `#${id}`).join(", ")} — the sound repeats until you tap the button.
+                </div>
+              </div>
+              <button
+                onClick={acknowledgeNewOrders}
+                className="w-full sm:w-auto min-h-[52px] px-6 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-lg font-bold shadow-lg"
+              >
+                Got it — show orders
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Floating Chat Widget - rendered at page level */}
         {(() => {
           if (chatWidgetState && token) {

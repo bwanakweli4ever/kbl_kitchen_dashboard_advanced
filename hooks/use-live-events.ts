@@ -2,6 +2,10 @@
 
 import { useEffect, useRef, useState } from "react"
 
+// Fired on window whenever the backend reports a new/changed WhatsApp message,
+// so open chat windows and the Messages screen can reload immediately.
+export const MESSAGE_CHANGED_EVENT = "kbl:message-changed"
+
 type LiveEventsOptions = {
   token: string | null
   isActive: boolean
@@ -53,9 +57,9 @@ export function useLiveEvents({ token, isActive, onOrderChanged, onMessageChange
   useEffect(() => {
     stoppedRef.current = false
     let abortController: AbortController | null = null
-    let reconnectDelayMs = 10000
-    const MIN_RECONNECT_MS = 10000
-    const MAX_RECONNECT_MS = 60000
+    let reconnectDelayMs = 2000
+    const MIN_RECONNECT_MS = 2000
+    const MAX_RECONNECT_MS = 30000
     const STABLE_CONNECTION_MS = 15000
 
     const clearReconnect = () => {

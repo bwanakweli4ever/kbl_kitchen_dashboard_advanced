@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { MessageSquare, Send, Loader2, User, Phone, X, ChevronDown, ChevronUp, Bell, Minimize, Maximize } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { MESSAGE_CHANGED_EVENT } from "@/hooks/use-live-events"
 
 interface Message {
   id: number
@@ -347,16 +348,26 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
 
   }, [token, phoneNumber, orderId])
 
-  // Poll only when the widget is open, preventing background noise across many rows.
+  // Always call the latest fetchMessages from timers and event listeners.
+  const fetchMessagesRef = useRef(fetchMessages)
+  fetchMessagesRef.current = fetchMessages
+
+  // While open: reload the moment the backend reports a new message (live events),
+  // plus a short safety-net poll in case the live connection is down.
   useEffect(() => {
     if (!token || !phoneNumber || !open) return
 
-    fetchMessages()
+    void fetchMessagesRef.current()
+    const onMessageChanged = () => void fetchMessagesRef.current()
+    window.addEventListener(MESSAGE_CHANGED_EVENT, onMessageChanged)
     const interval = setInterval(() => {
-      fetchMessages()
-    }, 5000)
+      void fetchMessagesRef.current()
+    }, 3000)
 
-    return () => clearInterval(interval)
+    return () => {
+      window.removeEventListener(MESSAGE_CHANGED_EVENT, onMessageChanged)
+      clearInterval(interval)
+    }
   }, [token, phoneNumber, open])
 
   const handleOpenChange = (newOpen: boolean) => {
