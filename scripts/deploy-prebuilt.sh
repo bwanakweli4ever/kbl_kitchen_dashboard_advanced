@@ -41,7 +41,7 @@ env $PUBLIC_ENV NODE_ENV=production ./node_modules/.bin/next build
 
 # 3. Upload the build (without the local build cache).
 TARBALL="$(mktemp -t kitchen-next).tgz"
-tar --exclude='.next/cache' -czf "$TARBALL" .next
+COPYFILE_DISABLE=1 tar --no-xattrs --exclude='.next/cache' -czf "$TARBALL" .next
 echo "Uploading $(du -h "$TARBALL" | cut -f1)…"
 scp -q -i "$KEY" "$TARBALL" "$SERVER:/tmp/kitchen-next.tgz"
 rm -f "$TARBALL"
