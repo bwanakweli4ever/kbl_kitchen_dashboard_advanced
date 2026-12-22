@@ -44,6 +44,7 @@ export function OrderCard({
   ago,
   total,
   discountNote,
+  priceWarning,
   statusNote,
   isNew,
   step,
@@ -62,6 +63,7 @@ export function OrderCard({
   ago: string
   total: string
   discountNote?: string
+  priceWarning?: string
   statusNote?: string
   isNew: boolean
   step: { label: string; className: string } | null
@@ -90,6 +92,11 @@ export function OrderCard({
         <span className="ml-auto text-lg font-extrabold text-green-700">{total}</span>
       </div>
       {discountNote && <div className="-mt-2 text-right text-[13px] text-[#4A5A50]">{discountNote}</div>}
+      {priceWarning && (
+        <div role="note" className="rounded-[10px] border border-red-300 bg-red-50 px-2.5 py-2 text-sm font-semibold text-red-800">
+          {priceWarning}
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-1.5">
         <span className={`${chip} bg-indigo-50 text-blue-900`}>{typeLabel(order)}</span>

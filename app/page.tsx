@@ -1155,6 +1155,9 @@ ${receiverAddressSection}`;
           }
           const quantity = item.quantity || order.quantity || 1;
           subtotal += price * quantity;
+          if (Array.isArray(item.addons)) {
+            for (const addon of item.addons) subtotal += Number(addon?.price) || 0;
+          }
         }
       } else if (order.size) {
         const orderPrice = getPriceFromSize(order.size);
@@ -1238,13 +1241,20 @@ ${receiverAddressSection}`;
     const payableTotal = calculateOrderTotal(order);
     const inferredSubtotal = calculateOrderSubtotal(order);
     const subtotal = inferredSubtotal > 0 ? inferredSubtotal : payableTotal;
-    const loyaltyDiscount = Math.max(subtotal - payableTotal, 0);
+    // What the saved total is short of the items. It is only called a discount when there is a reason
+    // for it: a coupon amount on the order, or points used in the mobile app (the backend checks both).
+    // Anything else, such as a drink missing from the total, is reported to staff as a problem.
+    const shortfall = Math.max(subtotal - payableTotal, 0);
+    const couponDiscount = Math.min(Math.max(Number(order.coupon_discount_amount) || 0, 0), shortfall);
+    const rest = shortfall - couponDiscount;
+    const pointsDiscount = order.order_source === "mobile_app" ? rest : 0;
 
     return {
       subtotal,
-      loyaltyDiscount,
       payableTotal,
-      hasLoyaltyDiscount: loyaltyDiscount > 0,
+      couponDiscount,
+      pointsDiscount,
+      unexplainedGap: rest - pointsDiscount >= 1 ? rest - pointsDiscount : 0,
     };
   };
 
@@ -1253,7 +1263,8 @@ ${receiverAddressSection}`;
     const verifyState = couponVerifyByOrder[order.id];
     const appliedDiscount =
       verifyState?.status === "valid"
-        ? Math.max(0, Number(verifyState.verifiedDiscount || 0))
+        ? // Only the part that is not already in the saved total, so a coupon is never taken off twice.
+          Math.max(0, Number(verifyState.verifiedDiscount || 0) - base.couponDiscount)
         : 0;
 
     return {
@@ -2041,9 +2052,9 @@ ${receiverAddressSection}`;
               ? { state: "✓ Used on this order", tone: "good" }
               : { state: "Not checked yet", tone: "neutral" };
     const discountNote = [
-      pricing.hasLoyaltyDiscount
-        ? `${formatCurrency(pricing.subtotal)} − ${formatCurrency(pricing.loyaltyDiscount)} ${order.coupon_code ? "discount" : "loyalty discount"}`
-        : "",
+      pricing.couponDiscount > 0 || pricing.pointsDiscount > 0 ? formatCurrency(pricing.subtotal) : "",
+      pricing.couponDiscount > 0 ? `− ${formatCurrency(pricing.couponDiscount)} coupon` : "",
+      pricing.pointsDiscount > 0 ? `− ${formatCurrency(pricing.pointsDiscount)} app points` : "",
       pricing.hasVerifiedDiscount ? `− ${formatCurrency(Math.round(pricing.appliedDiscount))} coupon` : "",
     ].filter(Boolean).join(" ");
 
@@ -2055,6 +2066,11 @@ ${receiverAddressSection}`;
         ago={minutesAgoLabel(order.created_at)}
         total={formatCurrency(pricing.hasVerifiedDiscount ? pricing.verifiedPayableTotal : pricing.payableTotal)}
         discountNote={discountNote}
+        priceWarning={
+          pricing.unexplainedGap > 0
+            ? `Check the price: the items add up to ${formatCurrency(pricing.subtotal)}, ${formatCurrency(pricing.unexplainedGap)} more than the saved total. No discount is recorded.`
+            : undefined
+        }
         statusNote={["pending", "acknowledged", "out_for_delivery"].includes(status) ? STATUS_LABEL[status] : undefined}
         isNew={statusGroupOf(order.status) === "new"}
         step={step}
