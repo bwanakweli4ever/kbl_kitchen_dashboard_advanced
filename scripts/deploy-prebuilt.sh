@@ -13,14 +13,15 @@ set -euo pipefail
 
 # kitchen.kblbites.com moved to this server on 21 Dec 2026. The old AWS server (54.91.206.99) still
 # runs a copy, but deploying there does not change the live site.
-SERVER="${KBL_SERVER:-ubuntu@109.123.253.219}"
+SERVER="${KBL_SERVER:-root@109.123.253.219}"
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15)
 # Without KBL_SSH_KEY your normal SSH keys are used.
 [ -z "${KBL_SSH_KEY:-}" ] || SSH_OPTS+=(-i "$KBL_SSH_KEY")
 APP_DIR="/var/www/kbl_kitchen_dashboard_advanced"
 PM2_NAME="kblbites_kitchen"
 
-on_server() { ssh "${SSH_OPTS[@]}" "$SERVER" "$@"; }
+# Everything runs as the app's own user (ubuntu), so its files and its PM2 keep the right owner.
+on_server() { printf '%s' "$1" | ssh "${SSH_OPTS[@]}" "$SERVER" 'sudo -u ubuntu -H bash -lc "$(cat)"'; }
 
 cd "$(dirname "$0")/.."
 BRANCH="$(git branch --show-current)"
@@ -47,7 +48,7 @@ env $PUBLIC_ENV NODE_ENV=production ./node_modules/.bin/next build
 TARBALL="$(mktemp -t kitchen-next).tgz"
 COPYFILE_DISABLE=1 tar --no-xattrs --exclude='.next/cache' -czf "$TARBALL" .next
 echo "Uploading $(du -h "$TARBALL" | cut -f1)…"
-scp -q "${SSH_OPTS[@]}" "$TARBALL" "$SERVER:/tmp/kitchen-next.tgz"
+ssh "${SSH_OPTS[@]}" "$SERVER" "sudo -u ubuntu tee /tmp/kitchen-next.tgz >/dev/null" < "$TARBALL"
 rm -f "$TARBALL"
 
 # 4. Swap folders and restart. Source files are moved to the same commit so the server stays readable.
