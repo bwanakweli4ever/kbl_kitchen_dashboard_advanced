@@ -6,10 +6,8 @@ export const runtime = "nodejs"
 
 // Very generous rate limiting for kitchen display
 const requestTracker = new Map<string, { count: number; firstRequest: number }>()
-const lastSuccessfulOrders = new Map<string, { data: { orders: any[]; count: number; total_count: number }; at: number }>()
 const RATE_LIMIT_WINDOW = 300000 // 5 minutes
 const MAX_REQUESTS_PER_WINDOW = 50 // Very generous
-const STALE_CACHE_TTL_MS = 120000 // 2 minutes
 
 // Clean up old entries
 setInterval(() => {
@@ -31,7 +29,7 @@ export async function GET(request: NextRequest) {
     }
 
     const token = authorization.replace("Bearer ", "")
-    const clientId = token.substring(0, 10)
+    const clientId = token
 
     // Track requests but be very generous
     const now = Date.now()
@@ -93,8 +91,7 @@ export async function GET(request: NextRequest) {
       try {
         data = JSON.parse(responseText)
       } catch (e) {
-        console.log("⚠️ JSON parse error, returning empty data")
-        return NextResponse.json({ orders: [], count: 0, total_count: 0 })
+        return NextResponse.json({ error: "Orders are temporarily unavailable" }, { status: 503 })
       }
 
       // Ensure consistent response format
@@ -104,35 +101,22 @@ export async function GET(request: NextRequest) {
         total_count: data.total_count || data.count || 0,
       }
 
-      // Keep a short-lived per-client cache to absorb transient backend resets.
-      lastSuccessfulOrders.set(clientId, { data: responseData, at: Date.now() })
-
       return NextResponse.json(responseData)
     } else {
-      const cached = lastSuccessfulOrders.get(clientId)
-      if (cached && Date.now() - cached.at <= STALE_CACHE_TTL_MS) {
-        return NextResponse.json(cached.data)
+      if (response.status === 401 || response.status === 403) {
+        return NextResponse.json({ error: "Please sign in again" }, { status: 401 })
       }
-      // Return empty data instead of errors for kitchen display
-      return NextResponse.json({ orders: [], count: 0, total_count: 0 })
+      // Report errors as errors: an empty list would blank the kitchen's board. The dashboard
+      // keeps its last known orders on screen and tells staff they may be out of date.
+      return NextResponse.json({ error: "Orders are temporarily unavailable" }, { status: 503 })
     }
   } catch (error) {
     if ((error as any)?.name === "AbortError") {
-      console.warn("Orders upstream timeout; serving fallback data")
+      console.warn("Orders upstream timeout")
     } else {
       console.error("API route error:", error)
     }
 
-    const authHeader = request.headers.get("authorization")
-    const token = authHeader?.replace("Bearer ", "")
-    const clientId = token?.substring(0, 10)
-    if (clientId) {
-      const cached = lastSuccessfulOrders.get(clientId)
-      if (cached && Date.now() - cached.at <= STALE_CACHE_TTL_MS) {
-        return NextResponse.json(cached.data)
-      }
-    }
-    // Always return empty data instead of errors for kitchen display
-    return NextResponse.json({ orders: [], count: 0, total_count: 0 })
+    return NextResponse.json({ error: "Orders are temporarily unavailable" }, { status: 503 })
   }
 }

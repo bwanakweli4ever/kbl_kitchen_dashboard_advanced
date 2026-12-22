@@ -1,5 +1,4 @@
 "use client";
-import { wasSentByKitchenRecently } from "@/lib/sent-messages";
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import {
@@ -10,7 +9,6 @@ import {
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
 import {
   Tabs,
   TabsContent,
@@ -24,15 +22,9 @@ import {
   Menu,
   MapPin,
   Bell,
-  Plus,
   UserCircle2,
-  ClipboardList,
-  Archive,
   Clock,
-  User,
   Phone,
-  CheckCircle,
-  AlertCircle,
   RefreshCw,
   Utensils,
   Flame,
@@ -43,12 +35,8 @@ import {
   Users,
   MessageSquare,
   Package,
-  ChevronLeft,
-  ChevronRight,
   ChevronDown,
   Copy,
-  ZoomIn,
-  Truck,
   Settings,
   Eye,
   EyeOff,
@@ -68,10 +56,17 @@ import { AddonsManagement } from "../components/addons-management";
 import { CombosManagement } from "../components/combos-management";
 import { useNotifications } from "../hooks/use-notifications";
 import { useRealTimeOrders, type Order } from "../hooks/use-real-time-orders";
-import { NotificationCenter } from "../components/notification-center";
-import { NotificationBadge } from "../components/notification-badge";
-import { RealTimeIndicator } from "../components/real-time-indicator";
-import { DeliveryMap, parseCoordinates } from "../components/delivery-map";
+import { useMessageWatcher, type IncomingMessage } from "../hooks/use-message-watcher";
+import { AlertsPanel, AlertControls, type KitchenAlert } from "../components/alerts-panel";
+import { LiveStatus } from "../components/live-status";
+import { OrderCard, isPickupOrder, type CardItem } from "../components/order-card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from "@/components/ui/dropdown-menu";
+import { parseCoordinates } from "../components/delivery-map";
 import { OrderDetailModal } from "../components/order-detail-modal";
 import { ChatWidget } from "../components/chat-widget";
 import { LoadMoreButton } from "../components/pagination/load-more";
@@ -92,7 +87,8 @@ export default function KitchenDashboard() {
 
   const COUPON_VERIFY_CACHE_MS = 5 * 60 * 1000;
   const COUPON_VERIFY_COOLDOWN_MS = 60 * 1000;
-  const ORDERS_VISIBLE_PAGE_SIZE = 10;
+  // High enough that no active order is hidden on a normal day.
+  const ORDERS_VISIBLE_PAGE_SIZE = 60;
   const NEW_ORDER_RING_REPEAT_MS = 4000;
 
   const [apiKey, setApiKey] = useState("");
@@ -118,36 +114,30 @@ export default function KitchenDashboard() {
   // Orders board filter and the phone-size side menu.
   const [orderFilter, setOrderFilter] = useState<"all" | "new" | "preparing" | "ready">("all");
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const lastSeenInboundByCustomerRef = useRef<Record<string, string>>({});
-  const hasInitializedMessageWatcherRef = useRef(false);
+  const [alerts, setAlerts] = useState<KitchenAlert[]>([]);
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [undoStep, setUndoStep] = useState<{ orderId: number; from: string; label: string } | null>(null);
   const lastOrderEventRefreshRef = useRef(0);
   const lastMessageEventRefreshRef = useRef(0);
   const ORDER_EVENT_REFRESH_MIN_MS = 2000;
   const MESSAGE_EVENT_REFRESH_MIN_MS = 2000;
 
-  const [audio] = useState(() => {
-    if (typeof window !== 'undefined' && typeof Audio !== 'undefined') {
-      try {
-        const audioElement = new Audio("/sounds/simple-notification.mp3");
-        audioElement.preload = "auto";
-        audioElement.addEventListener("error", (e) => {
-          console.warn("Audio loading error:", e);
-        });
-        return audioElement;
-      } catch (error) {
-        console.warn("Failed to create audio element:", error);
-      }
-    }
-    
-    return {
-      currentTime: 0,
-      readyState: 0,
-      play: () => Promise.resolve(),
-      load: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {}
-    } as any;
-  });
+  // Undo is offered for a short while only.
+  useEffect(() => {
+    if (!undoStep) return;
+    const timer = setTimeout(() => setUndoStep(null), 8000);
+    return () => clearTimeout(timer);
+  }, [undoStep]);
+  useEffect(() => {
+    if (!error || !isAuthenticated) return;
+    const timer = setTimeout(() => setError(null), 8000);
+    return () => clearTimeout(timer);
+  }, [error, isAuthenticated]);
+  useEffect(() => {
+    if (!successMessage) return;
+    const timer = setTimeout(() => setSuccessMessage(null), 5000);
+    return () => clearTimeout(timer);
+  }, [successMessage]);
 
   // Suppress Fast Refresh console messages in development
   useEffect(() => {
@@ -201,17 +191,22 @@ export default function KitchenDashboard() {
     // Active on every tab, so alerts still ring while staff are on Messages, Products, etc.
     isActive: isAuthenticated
   });
-  const { triggerNewOrderNotification, triggerNewMessageNotification, markAllAsRead } = notificationSystem;
+  const { announce, playNotificationSound, soundEnabled, soundReady } = notificationSystem;
 
   // Real-time orders hook
-  const { orders, loading: ordersLoading, lastFetch, isPolling, refreshOrders } = useRealTimeOrders({
+  const { orders, loading: ordersLoading, lastFetch, isPolling, problem: ordersProblem, refreshOrders } = useRealTimeOrders({
     token,
     // Watch for new orders on every tab, not only while the Orders tab is open.
     isActive: isAuthenticated,
     onNewOrder: useCallback((order: Order) => {
-      triggerNewOrderNotification(1);
+      const name = order.profile_name || "a customer";
+      announce("New order!", `Order #${order.id} from ${name}`, `order-${order.id}`);
       setRingingOrderIds((prev) => (prev.includes(order.id) ? prev : [...prev, order.id]));
-    }, [triggerNewOrderNotification]),
+      setAlerts((prev) => [
+        { id: `order-${order.id}`, kind: "order", title: `New order #${order.id} from ${name}`, at: Date.now(), orderId: order.id },
+        ...prev.filter((alert) => alert.id !== `order-${order.id}`),
+      ]);
+    }, [announce]),
     onOrderUpdate: useCallback(() => {}, [])
   });
 
@@ -225,11 +220,19 @@ export default function KitchenDashboard() {
       });
       return next.length === prev.length ? prev : next;
     });
+    // Someone (maybe on another device) already started the order: its alert is done too.
+    setAlerts((prev) => {
+      const next = prev.filter((alert) => {
+        if (alert.kind !== "order") return true;
+        const status = (orders.find((o) => o.id === alert.orderId)?.status || "").toLowerCase();
+        return ["pending", "received", "acknowledged"].includes(status);
+      });
+      return next.length === prev.length ? prev : next;
+    });
   }, [orders]);
 
   // Repeat the new-order sound every few seconds until it is acknowledged,
   // so a busy kitchen can't miss a single short beep.
-  const { playNotificationSound } = notificationSystem;
   useEffect(() => {
     if (ringingOrderIds.length === 0) return;
     const interval = setInterval(() => playNotificationSound(), NEW_ORDER_RING_REPEAT_MS);
@@ -237,10 +240,14 @@ export default function KitchenDashboard() {
   }, [ringingOrderIds.length, playNotificationSound]);
 
   const acknowledgeNewOrders = useCallback(() => {
+    const newest = ringingOrderIds[ringingOrderIds.length - 1];
     setRingingOrderIds([]);
+    setAlerts((prev) => prev.filter((alert) => alert.kind !== "order"));
     setActiveTab("orders");
-    notificationSystem.markOrdersAsRead();
-  }, [notificationSystem]);
+    setOrderFilter("all");
+    // After the board has been drawn, bring the order into view.
+    setTimeout(() => document.getElementById(`order-${newest}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 150);
+  }, [ringingOrderIds]);
 
   const visibleOrders = useMemo(() => {
     return orders.slice(0, visibleOrderCount);
@@ -254,16 +261,12 @@ export default function KitchenDashboard() {
     });
   }, [orders.length]);
 
-  // Refresh orders after status update (with debouncing)
-  const handleOrderStatusUpdated = useCallback(async (forceRefresh = false) => {
-    // Force refresh if requested (e.g., when rider is assigned), otherwise use debouncing
-    const now = Date.now()
-    const lastFetchTime = lastFetch ? lastFetch.getTime() : 0
-    if (forceRefresh || now - lastFetchTime > 5000) {
-      await refreshOrders(forceRefresh)
-    }
-  }, [refreshOrders, lastFetch])
-  
+  // Refresh orders after status update
+  const handleOrderStatusUpdated = useCallback(async (_forceRefresh = false) => {
+    // Always reload, in place: a card must move as soon as its status has changed.
+    await refreshOrders(true, true);
+  }, [refreshOrders]);
+
   // Sync selectedOrderForModal with orders array when orders update (to preserve rider info)
   useEffect(() => {
     if (selectedOrderForModal && orders.length > 0) {
@@ -311,12 +314,15 @@ export default function KitchenDashboard() {
     setUpdatingOrders(new Set());
     setExpandedOrders(new Set());
     setShowMultipleItems(new Set());
-    markAllAsRead();
-  }, [markAllAsRead]);
+    setAlerts([]);
+    setAlertsOpen(false);
+    setRingingOrderIds([]);
+    setChatWidgetState(null);
+  }, []);
 
   const handleManualRefresh = async () => {
     setRefreshSuccess(false);
-    await refreshOrders();
+    await refreshOrders(true, true);
     setRefreshSuccess(true);
     setTimeout(() => setRefreshSuccess(false), 2000);
   };
@@ -1458,97 +1464,40 @@ ${receiverAddressSection}`;
     return productName; // Return as-is (will be formatted by getBreadChoice)
   };
 
-  const toggleMultipleItems = (orderId: number, event: React.MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    setShowMultipleItems(prev => {
-      const newSet = new Set(prev);
-      if (newSet.has(orderId)) {
-        newSet.delete(orderId);
-      } else {
-        newSet.add(orderId);
-      }
-      return newSet;
-    });
-  };
-
   const openOrderModal = (order: Order) => {
     setSelectedOrderForModal(order);
     setIsOrderModalOpen(true);
   };
 
-  const checkForIncomingMessages = useCallback(async () => {
-    if (!token || !isAuthenticated) return;
-    if (typeof document !== "undefined" && document.hidden) return;
-
-    try {
-      const response = await fetch("/api/messages?limit=10", {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-      });
-      if (!response.ok) return;
-
-      const data = await response.json();
-      const messages = Array.isArray(data?.messages) ? data.messages : [];
-      const inboundMessages = messages.filter((message: any) => {
-        if (!message?.direction || message.direction !== "inbound") return false;
-        // The conversation summary can't always tell a kitchen reply from a customer message,
-        // so skip anything this dashboard just sent.
-        if (wasSentByKitchenRecently(message.wa_id, message.body)) return false;
-        if (!message?.wa_id) return false;
-        if (message?.is_order) return false;
-        if (typeof message.body === "string" && message.body.trim().startsWith("🥪 New order from KBL Bites")) return false;
-        if (message.wa_id === "250792519179") {
-          const lastSeen = lastSeenInboundByCustomerRef.current["250792519179"];
-          const messageKey = `250792519179-${message.created_at}-${message.body}`;
-          if (lastSeen === messageKey) return false;
-          if (typeof message.body === "string" && (message.body.includes("order") || message.body.includes("add-ons"))) return false;
-        }
-        return true;
-      });
-
-      if (inboundMessages.length === 0) return;
-
-      inboundMessages.sort((a: any, b: any) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime());
-
-      // Prime the watcher on first run so old messages do not create popup noise.
-      if (!hasInitializedMessageWatcherRef.current) {
-        for (const inbound of inboundMessages) {
-          const customerKey = inbound.wa_id;
-          const messageKey = `${inbound.wa_id}-${inbound.created_at}-${inbound.body}`;
-          lastSeenInboundByCustomerRef.current[customerKey] = messageKey;
-        }
-        hasInitializedMessageWatcherRef.current = true;
-        return;
-      }
-
-      const customersToNotify: { wa_id: string; profile_name: string; messageKey: string }[] = [];
-      for (const inbound of inboundMessages) {
-        const customerKey = inbound.wa_id;
-        const messageKey = `${inbound.wa_id}-${inbound.created_at}-${inbound.body}`;
-        if (lastSeenInboundByCustomerRef.current[customerKey] === messageKey) continue;
-
-        // Record the latest seen message immediately to prevent repeated popups.
-        lastSeenInboundByCustomerRef.current[customerKey] = messageKey;
-        customersToNotify.push({ wa_id: customerKey, profile_name: inbound.profile_name || "Customer", messageKey });
-      }
-
-      if (customersToNotify.length > 0 && activeTab !== "messages") {
-        const notify = customersToNotify[customersToNotify.length - 1];
-        triggerNewMessageNotification(1);
-        setChatWidgetState((prev) => ({
-          open: true,
-          waId: notify.wa_id,
-          customerName: notify.profile_name || prev?.customerName || "Customer",
-          orderId: prev?.waId === notify.wa_id ? prev.orderId : undefined,
-        }));
-      }
-    } catch {
-      console.log("Incoming message watcher skipped due to network error");
+  const handleIncomingMessage = useCallback((message: IncomingMessage) => {
+    announce(`New message from ${message.customerName}`, message.body.slice(0, 120), `message-${message.waId}`);
+    setAlerts((prev) => [
+      {
+        id: `message-${message.waId}`, // one line per customer, showing the latest message
+        kind: "message",
+        title: `New message from ${message.customerName}`,
+        detail: message.body,
+        at: Date.now(),
+        waId: message.waId,
+        customerName: message.customerName,
+      },
+      ...prev.filter((alert) => alert.id !== `message-${message.waId}`),
+    ]);
+    // Reload the open chat and the Messages screen.
+    window.dispatchEvent(new Event(MESSAGE_CHANGED_EVENT));
+    // Open the chat, but never replace one that staff are already typing in.
+    if (activeTab !== "messages") {
+      setChatWidgetState((prev) =>
+        prev?.open ? prev : { open: true, waId: message.waId, customerName: message.customerName }
+      );
     }
-  }, [token, isAuthenticated, activeTab, triggerNewMessageNotification]);
+  }, [announce, activeTab]);
+
+  const checkForIncomingMessages = useMessageWatcher({
+    token,
+    isActive: isAuthenticated,
+    onMessage: handleIncomingMessage,
+  });
 
   // Live events are throttled, never dropped: an event that arrives too soon after the
   // previous refresh is postponed to the end of the window, so the latest change always lands.
@@ -1573,7 +1522,7 @@ ${receiverAddressSection}`;
     messageEventTimerRef.current = setTimeout(() => {
       messageEventTimerRef.current = null;
       lastMessageEventRefreshRef.current = Date.now();
-      void checkForIncomingMessages();
+      void checkForIncomingMessages(true);
     }, wait);
   }, [checkForIncomingMessages, MESSAGE_EVENT_REFRESH_MIN_MS]);
 
@@ -1588,20 +1537,6 @@ ${receiverAddressSection}`;
     onOrderChanged: handleOrderChangedEvent,
     onMessageChanged: handleMessageChangedEvent,
   });
-
-  useEffect(() => {
-    if (!token || !isAuthenticated) return;
-
-    checkForIncomingMessages();
-
-    // Keep fallback polling, but back off when SSE live-events is healthy.
-    const intervalMs = isLiveEventsConnected ? 60000 : 15000;
-    const interval = setInterval(checkForIncomingMessages, intervalMs);
-    return () => {
-      clearInterval(interval);
-    };
-  }, [token, isAuthenticated, isLiveEventsConnected, checkForIncomingMessages]);
-
 
   if (!isAuthenticated) {
     return (
@@ -1753,12 +1688,25 @@ ${receiverAddressSection}`;
 
   const handleTabChange = (newTab: string) => {
     setActiveTab(newTab);
-    
-    if (newTab === "orders") {
-      notificationSystem.markOrdersAsRead();
-    } else if (newTab === "messages") {
-      notificationSystem.markMessagesAsRead();
+    // Opening the Messages screen means the message alerts have been seen.
+    if (newTab === "messages") setAlerts((prev) => prev.filter((alert) => alert.kind !== "message"));
+  };
+
+  const dismissAlert = (id: string) => {
+    setAlerts((prev) => prev.filter((alert) => alert.id !== id));
+    setRingingOrderIds((prev) => prev.filter((orderId) => `order-${orderId}` !== id));
+  };
+
+  const openAlert = (alert: KitchenAlert) => {
+    dismissAlert(alert.id);
+    setAlertsOpen(false);
+    if (alert.kind === "message" && alert.waId) {
+      setChatWidgetState({ open: true, waId: alert.waId, customerName: alert.customerName || "Customer" });
+      return;
     }
+    setActiveTab("orders");
+    setOrderFilter("all");
+    setTimeout(() => document.getElementById(`order-${alert.orderId}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 150);
   };
 
   // ---- Orders board helpers ----
@@ -1777,20 +1725,13 @@ ${receiverAddressSection}`;
     if (s === "ready" || s === "out_for_delivery") return "ready";
     return "other";
   };
-  const statusChipClass = (status?: string) => {
-    const group = statusGroupOf(status);
-    if (group === "new") return "bg-orange-100 text-orange-900";
-    if (group === "preparing") return "bg-blue-100 text-blue-900";
-    if (group === "ready") return "bg-green-100 text-green-900";
-    return "bg-gray-100 text-gray-800";
-  };
   // The single most likely next step for an order, shown as the big button on its card.
   const nextStepFor = (order: Order): { label: string; status: string; className: string } | null => {
     const s = (order.status || "").toLowerCase();
-    if (s === "pending") return { label: "Accept order", status: "received", className: "bg-orange-600 hover:bg-orange-700" };
-    if (s === "received" || s === "acknowledged") return { label: "Start preparing", status: "preparing", className: "bg-orange-600 hover:bg-orange-700" };
+    if (s === "pending") return { label: "Accept order", status: "received", className: "bg-orange-700 hover:bg-orange-800" };
+    if (s === "received" || s === "acknowledged") return { label: "Start preparing", status: "preparing", className: "bg-orange-700 hover:bg-orange-800" };
     if (s === "preparing") return { label: "Mark ready", status: "ready", className: "bg-blue-700 hover:bg-blue-800" };
-    if (s === "ready" || s === "out_for_delivery") return { label: "Mark delivered", status: "delivered", className: "bg-green-700 hover:bg-green-800" };
+    if (s === "ready" || s === "out_for_delivery") return { label: isPickupOrder(order) ? "Mark picked up" : "Mark delivered", status: "delivered", className: "bg-green-700 hover:bg-green-800" };
     return null;
   };
   const minutesAgoLabel = (createdAt?: string) => {
@@ -1802,7 +1743,7 @@ ${receiverAddressSection}`;
     return `${hours} h ${minutes % 60} min ago`;
   };
   const BOARD_SECTIONS = [
-    { key: "new" as const, title: "New", hint: "Accept and start", dot: "bg-orange-600" },
+    { key: "new" as const, title: "New", hint: "Accept and start", dot: "bg-orange-700" },
     { key: "preparing" as const, title: "Preparing", hint: "In the kitchen", dot: "bg-blue-700" },
     { key: "ready" as const, title: "Ready", hint: "Hand over or send with a rider", dot: "bg-green-700" },
     { key: "other" as const, title: "Other", hint: "Any other status", dot: "bg-gray-400" },
@@ -1813,6 +1754,9 @@ ${receiverAddressSection}`;
     preparing: orders.filter((o) => statusGroupOf(o.status) === "preparing").length,
     ready: orders.filter((o) => statusGroupOf(o.status) === "ready").length,
   };
+  const waitingCount = orders.filter((o) => (o.status || "").toLowerCase() === "pending").length;
+  const topButton =
+    "inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-[10px] border border-[#C9D3CB] bg-white px-4 text-[15px] font-semibold text-[#13201A] hover:bg-[#F0F5F0] disabled:opacity-60";
   const BOARD_FILTERS = [
     { key: "all" as const, label: "All" },
     { key: "new" as const, label: "New" },
@@ -1825,8 +1769,8 @@ ${receiverAddressSection}`;
     {
       title: "Kitchen — now",
       items: [
-        { value: "orders", label: "Orders board", icon: LayoutGrid, badge: boardCounts.new },
-        { value: "messages", label: "Messages", icon: MessageSquare, badge: notificationSystem.notifications.newMessages },
+        { value: "orders", label: "Orders board", icon: LayoutGrid, badge: orders.length },
+        { value: "messages", label: "Messages", icon: MessageSquare, badge: alerts.filter((alert) => alert.kind === "message").length },
       ],
     },
     {
@@ -1852,861 +1796,400 @@ ${receiverAddressSection}`;
     },
   ];
 
-  const renderOrderCard = (order: Order, index: number) => {
-                  const spiceLevel = getSpiceLevel(order.spice_level);
-                  const animationDelay = index * 0.1; // Stagger the animations
+  // The dishes, add-ons and drinks of an order as short lines for its card.
+  const cardItemsOf = (order: Order): CardItem[] => {
+    const lines: CardItem[] = [];
+    try {
+      let rawItems: any[] = [];
+      if (order.items) {
+        const parsed = typeof order.items === 'string' ? JSON.parse(order.items) : order.items;
+        rawItems = Array.isArray(parsed) ? parsed : [];
+      }
+      if (rawItems.length === 0) {
+        const orderIngredients = Array.isArray(order.ingredients) ? order.ingredients : (order.ingredients ? [order.ingredients] : []);
+        rawItems = [{
+          size: order.size || '',
+          quantity: order.quantity || 1,
+          ingredients: orderIngredients,
+          spice_level: order.spice_level || 'None',
+          sauce: order.sauce || 'None',
+          price: 0,
+          product_id: null,
+          preset_id: null
+        }];
+      }
+      const isAddonItem = (it: any) => {
+        if (it.type === 'addon') return true;
+        const noMainShape = !(it.size && String(it.size).trim()) && (!it.ingredients || !Array.isArray(it.ingredients) || it.ingredients.length === 0);
+        const hasName = it.name != null && String(it.name).trim() !== '';
+        const noIds = it.product_id == null && it.preset_id == null;
+        return hasName && noIds && noMainShape;
+      };
+      const rawMain = rawItems.filter((it: any) => !isAddonItem(it));
+      const rawAddons = rawItems.filter((it: any) => isAddonItem(it));
+      const mainItems = rawMain.map((item: any) => ({
+        name: item.name || '',
+        size: item.size || order.size || '',
+        quantity: item.quantity || order.quantity || 1,
+        ingredients: (item.ingredients && Array.isArray(item.ingredients) && item.ingredients.length > 0) ? item.ingredients : (Array.isArray(order.ingredients) && order.ingredients.length > 0 ? order.ingredients : []),
+        spice_level: (item.spice_level && item.spice_level !== 'None' && item.spice_level !== 'none' && item.spice_level !== '') ? item.spice_level : (order.spice_level && order.spice_level !== 'None' && order.spice_level !== 'none' && order.spice_level !== '' ? order.spice_level : 'None'),
+        sauce: (item.sauce && item.sauce !== 'None' && item.sauce !== 'none' && item.sauce !== '') ? item.sauce : (order.sauce && order.sauce !== 'None' && order.sauce !== 'none' && order.sauce !== '' ? order.sauce : 'None'),
+        price: item.price || 0,
+        product_display_name: item.product_display_name ?? null,
+        product_label: item.product_label ?? null,
+      }));
+      const addonByName = new Map<string, { name: string; quantity: number; price: number }>();
+      for (const it of rawAddons) {
+        const name = (it.name || 'Add-on').trim() || 'Add-on';
+        const qty = typeof it.quantity === 'number' ? it.quantity : parseInt(String(it.quantity), 10) || 1;
+        const price = typeof it.price === 'number' ? it.price : parseFloat(String(it.price)) || 0;
+        const existing = addonByName.get(name);
+        if (existing) {
+          existing.quantity += qty;
+          existing.price += price * qty;
+        } else {
+          addonByName.set(name, { name, quantity: qty, price: price * qty });
+        }
+      }
+      for (const it of rawMain) {
+        const addons = it.addons && Array.isArray(it.addons) ? it.addons : [];
+        for (const a of addons) {
+          const name = (a.name || 'Add-on').trim() || 'Add-on';
+          const price = typeof a.price === 'number' ? a.price : parseFloat(String(a.price)) || 0;
+          const existing = addonByName.get(name);
+          if (existing) {
+            existing.quantity += 1;
+            existing.price += price;
+          } else {
+            addonByName.set(name, { name, quantity: 1, price });
+          }
+        }
+      }
+      const addonOnlyItems = Array.from(addonByName.values());
+      mainItems.forEach((item: any) => {
+        // Get ingredients - ensure it's always an array
+        const itemIngredients: string[] = Array.isArray(item.ingredients) && item.ingredients.length > 0
+          ? item.ingredients
+          : (Array.isArray(order.ingredients) && order.ingredients.length > 0
+              ? order.ingredients
+              : []);
+        
+        // Get product name - prefer item size, fallback to order size
+        // CRITICAL: The size field now contains the product display name
+        let rawSize = item.size || order.size;
+        // If size is N/A, try multiple fallbacks
+        if (!rawSize || rawSize === 'N/A' || rawSize.trim() === '') {
+          // Try to get from item directly
+          rawSize = item.size;
+          // If still N/A, try order size
+          if (!rawSize || rawSize === 'N/A') {
+            rawSize = order.size;
+          }
+        }
+        // Get the validated product name
+        let productName = getBreadChoice(rawSize, item);
+        
+        // CRITICAL: Never show "Custom Item" - validate against known product names
+        if (productName === '⚠️ Product Name Missing' || productName === 'Size Missing') {
+          // Try to infer from other data, but use a valid product name
+          // Check if we can infer from size patterns
+          const sizeLower = (rawSize || '').toLowerCase();
+          if (sizeLower.includes('wrap')) {
+            productName = 'Fresh Wrap'; // Default wrap
+          } else if (sizeLower.includes('large')) {
+            productName = 'Large Sandwich';
+          } else if (sizeLower.includes('medium')) {
+            productName = 'Medium Sandwich';
+          } else if (sizeLower.includes('small')) {
+            productName = 'Small Sandwich';
+          } else if (sizeLower.includes('shawarma')) {
+            productName = 'Shawarma Pro Max';
+          } else {
+            // Last resort: show error but don't use "Custom Item"
+            productName = '⚠️ Product Name Missing';
+          }
+        }
+        
+        // Format the product name for display with emoji
+        const displaySize = getSizeDisplayName(productName);
+        const coffeeParsed = parseCoffeeItem(item);
+        // Prefer saved product_label (e.g. "Medium Sandwich", "Light Twister (Wrap)", "Ultimate Combo (Large Sandwich)")
+        const sizeColumnLabel = item.product_label
+          || (item.product_display_name ? `${item.name || displaySize} (${item.product_display_name})` : null);
+        
+        // Clean spice - remove any "Drinks:" contamination
+        let itemSpice = (item.spice_level && item.spice_level !== 'None' && item.spice_level !== 'none' && item.spice_level !== '')
+          ? item.spice_level
+          : (order.spice_level && order.spice_level !== 'None' && order.spice_level !== 'none' && order.spice_level !== ''
+              ? order.spice_level
+              : 'None');
+        // Remove "Drinks:" text from spice
+        itemSpice = itemSpice.split('Drinks:')[0].split('🥤')[0].trim();
+        
+        // Clean sauce - remove "Drinks:" and corrupted characters
+        let itemSauce = (item.sauce && item.sauce !== 'None' && item.sauce !== 'none' && item.sauce !== '')
+          ? item.sauce
+          : (order.sauce && order.sauce !== 'None' && order.sauce !== 'none' && order.sauce !== ''
+              ? order.sauce
+              : 'None');
+        // CRITICAL: Remove price information contamination
+        // Remove patterns like "Regular Wrap x1 - Price 6500 RWF each - Total 6500 RWF"
+        itemSauce = itemSauce
+          .replace(/\s*[A-Za-z\s]+Wrap\s*x\d+.*?Price.*?RWF.*?/gi, '')  // Remove wrap price info
+          .replace(/\s*[A-Za-z\s]+Sandwich\s*x\d+.*?Price.*?RWF.*?/gi, '')  // Remove sandwich price info
+          .replace(/\s*Price\s*[\d,]+\s*RWF.*?/gi, '')  // Remove "Price X RWF"
+          .replace(/\s*Total\s*[\d,]+\s*RWF.*?/gi, '')  // Remove "Total X RWF"
+          .replace(/\s*x\d+.*?/gi, '')  // Remove "x1", "x2", etc.
+          .replace(/\s*Ingredients.*?$/gi, '')  // Remove "Ingredients" text
+          .split('Drinks:')[0]  // Remove everything after "Drinks:"
+          .split('🥤')[0]       // Remove everything after drinks emoji
+          .split('Food Total:')[0]  // Remove "Food Total:"
+          .split('Delivery:')[0]    // Remove "Delivery:"
+          .replace(/\s*(Regular|Fresh|Signature)\s+Wrap\s*/gi, '')  // Remove product names
+          .replace(/\s*(Large|Medium|Small)\s+Sandwich\s*/gi, '')  // Remove product names
+          .replace(/\s*Shawarma\s*(Pro\s+Max)?\s*/gi, '')  // Remove product names
+          .replace(/[^\w\s-]/g, '')  // Remove corrupted emoji characters but keep word chars, spaces, hyphens
+          .replace(/\s+/g, ' ')      // Normalize whitespace
+          .trim();
+        // If sauce is empty after cleaning, set to 'None'
+        if (!itemSauce || itemSauce === '') {
+          itemSauce = 'None';
+        }
+        
+        const quantity = item.quantity || order.quantity || 1;
+        const coffee = parseCoffeeItem(item);
+        if (coffee.isCoffee) {
+          const cupSize = (item.size || order.size || '').trim();
+          lines.push({ quantity, name: `${coffee.type || item.name || 'Coffee'}${cupSize ? ` (${cupSize})` : ''}`, details: coffee.sugarDisplay || '' });
+          return;
+        }
+        const details = [
+          itemIngredients.map((ingredient) => ingredient.replace(/-/g, ' ')).join(', '),
+          itemSpice && itemSpice !== 'None' ? `spice: ${itemSpice}` : '',
+          itemSauce !== 'None' ? `sauce: ${itemSauce.replace(/-/g, ' ')}` : '',
+        ].filter(Boolean).join(' · ');
+        lines.push({ quantity, name: sizeColumnLabel || displaySize, details });
+      });
+      addonOnlyItems.forEach((addon) => lines.push({ quantity: addon.quantity, name: addon.name, details: 'Add-on' }));
+    } catch (parseError) {
+      // Older orders keep the dishes as plain text instead of a list.
+      console.warn(`Order ${order.id}: items are not a list`, parseError);
+      lines.push({ quantity: order.quantity || 1, name: String(order.items || order.size || 'See details'), details: (order.ingredients || []).join(', ') });
+    }
+    try {
+      const drinks = typeof order.drinks === 'string' ? JSON.parse(order.drinks || '[]') : order.drinks;
+      if (Array.isArray(drinks)) {
+        (drinks as any[]).forEach((drink) =>
+          lines.push({ quantity: drink.quantity || 1, name: (drink.name || 'Drink').replace(/^,\s*/, '').trim(), details: 'Drink' })
+        );
+      }
+    } catch {
+      lines.push({ quantity: 1, name: String(order.drinks), details: 'Drink' });
+    }
+    return lines;
+  };
 
-                  return (
-                    <Card
-                      key={order.id}
-                      className="w-full max-w-lg sm:max-w-xl md:max-w-2xl lg:max-w-none shadow-xl border-2 border-gray-200 bg-gradient-to-br from-white to-gray-50 relative rounded-xl overflow-hidden touch-manipulation"
-                    >
-                      <CardHeader className="p-5 sm:p-6 bg-gradient-to-r from-gray-50 to-white border-b-2 border-gray-200">
-                        {/* Status, the one big next-step button, then labelled secondary actions */}
-                        {(() => {
-                          const step = nextStepFor(order);
-                          const busy = updatingOrders.has(order.id);
-                          return (
-                            <div className="mb-5 flex flex-col gap-3">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className={`inline-flex items-center rounded-full px-3 py-1 text-sm font-bold ${statusChipClass(order.status)}`}>
-                                  {STATUS_LABEL[(order.status || "").toLowerCase()] || order.status}
-                                </span>
-                                <span className="text-sm font-semibold text-gray-600">{minutesAgoLabel(order.created_at)}</span>
-                              </div>
-                              {step && (
-                                <button
-                                  onClick={() => updateOrderStatus(order.id, step.status)}
-                                  disabled={busy}
-                                  className={`w-full min-h-[60px] rounded-xl px-6 text-lg font-bold text-white shadow-md transition-colors disabled:opacity-60 touch-manipulation ${step.className}`}
-                                >
-                                  {busy ? "Updating…" : step.label}
-                                </button>
-                              )}
-                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                                <button
-                                  onClick={(e) => { e.preventDefault(); e.stopPropagation(); openOrderModal(order); }}
-                                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-3 text-[15px] font-semibold text-gray-800 hover:bg-gray-50"
-                                >
-                                  <ZoomIn className="h-5 w-5" aria-hidden="true" />
-                                  Details
-                                </button>
-                                {token && (
-                                  <button
-                                    onClick={(e) => {
-                                      e.preventDefault();
-                                      e.stopPropagation();
-                                      setChatWidgetState({ open: true, waId: order.wa_id, customerName: order.profile_name, orderId: order.id });
-                                    }}
-                                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-3 text-[15px] font-semibold text-gray-800 hover:bg-gray-50"
-                                  >
-                                    <MessageSquare className="h-5 w-5" aria-hidden="true" />
-                                    Chat
-                                  </button>
-                                )}
-                                <OrderStatusDialog
-                                  orderId={order.id}
-                                  currentStatus={order.status}
-                                  customerName={order.profile_name}
-                                  phoneNumber={order.wa_id}
-                                  token={token}
-                                  onStatusUpdated={handleOrderStatusUpdated}
-                                />
-                              </div>
-                            </div>
-                          );
-                        })()}
-                        <div className="flex flex-col gap-3 sm:gap-4 mb-4 sm:mb-5">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center gap-3 sm:gap-4">
-                              <div className="w-10 h-10 sm:w-12 sm:h-12 md:w-14 md:h-14 bg-gradient-to-br from-green-400 to-green-600 rounded-full flex items-center justify-center shadow-lg flex-shrink-0">
-                                <span className="text-base sm:text-lg md:text-xl font-bold text-white">#{order.id}</span>
-                            </div>
-                              <div className="min-w-0 flex-1">
-                                <CardTitle className="text-lg sm:text-xl md:text-2xl font-bold text-gray-900 truncate">Order #{order.id}</CardTitle>
-                            </div>
-                          </div>
-                          
-                          <div className="text-right">
-                              {(() => {
-                                const pricing = getVerifiedPricingBreakdown(order);
-                                return (
-                                  <>
-                              <div className="text-lg sm:text-xl md:text-2xl font-bold text-green-600">
-                              {formatCurrency(pricing.hasVerifiedDiscount ? pricing.verifiedPayableTotal : pricing.payableTotal)}
-                            </div>
-                              <div className="text-xs sm:text-sm text-gray-500">Payable Total</div>
-                              {pricing.hasLoyaltyDiscount && !order.coupon_code && (
-                                <div className="mt-2 rounded-md border border-green-200 bg-green-50 px-2 py-1.5 text-right">
-                                  <div className="text-xs text-gray-700">Subtotal: {formatCurrency(pricing.subtotal)}</div>
-                                  <div className="text-xs font-semibold text-red-600">Loyalty Discount: -{formatCurrency(pricing.loyaltyDiscount)}</div>
-                                  <div className="text-xs font-semibold text-green-700">
-                                    Payable: {formatCurrency(pricing.hasVerifiedDiscount ? pricing.verifiedPayableTotal : pricing.payableTotal)}
-                                  </div>
-                                  {pricing.hasVerifiedDiscount && (
-                                    <div className="text-xs font-semibold text-emerald-700">
-                                      Applied Amount: -{formatCurrency(pricing.appliedDiscount)}
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                                  </>
-                                )
-                              })()}
-                              {/* Payment Status Badge - Always Show */}
-                              <div className="mt-3 flex flex-col items-end gap-2">
-                                {(() => {
-                                  const paymentStatus = order.payment_status?.toLowerCase() || 'pending';
-                                  const hasPaymentReceived = order.payment_received_at !== null && order.payment_received_at !== undefined;
-                                  const isPaid = paymentStatus === 'paid' || paymentStatus === 'received' || hasPaymentReceived;
-                                  
-                                  return isPaid ? (
-                                    <Badge className="bg-gradient-to-r from-green-500 to-green-600 text-white px-4 py-2.5 text-sm font-semibold shadow-lg">
-                                      <CheckCircle className="h-4 w-4 mr-1.5" />
-                                      Paid
-                                    </Badge>
-                                  ) : (
-                                    <>
-                                      <Badge className="bg-gradient-to-r from-orange-500 to-orange-600 text-white px-3 py-1.5 text-xs font-semibold">
-                                        <span className="mr-1">⏳</span>
-                                        Payment Pending
-                                      </Badge>
-                                      <button
-                                        onClick={(e) => {
-                                          e.preventDefault();
-                                          e.stopPropagation();
-                                          markPaymentReceived(order.id);
-                                        }}
-                                        disabled={updatingOrders.has(order.id)}
-                                        className="inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-semibold text-white bg-gradient-to-r from-purple-600 to-purple-700 hover:from-purple-700 hover:to-purple-800 rounded-lg transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed shadow-md hover:shadow-lg active:scale-95 touch-manipulation min-h-[48px] min-w-[140px]"
-                                        title="Mark Payment as Received"
-                                      >
-                                        {updatingOrders.has(order.id) ? (
-                                          <>
-                                            <RefreshCw className="h-5 w-5 animate-spin" />
-                                            <span>Marking...</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <CheckCircle className="h-5 w-5" />
-                                            <span>Mark as Paid</span>
-                                          </>
-                                        )}
-                                      </button>
-                                    </>
-                                  );
-                                })()}
-                                {/* Drive & Pick: Pickup type + CUSTOMER HERE */}
-                                {(order.pickup_type || order.customer_here_at) && (
-                                  <div className="flex flex-wrap justify-end gap-2 mt-1">
-                                    {order.pickup_type === 'bring_to_street' && (
-                                      <Badge variant="outline" className="border-amber-500 text-amber-700">Bring to Street</Badge>
-                                    )}
-                                    {order.pickup_type === 'i_will_pick' && (
-                                      <Badge variant="outline" className="border-amber-500 text-amber-700">I Will Pick</Badge>
-                                    )}
-                                    {order.customer_here_at && (
-                                      <Badge className="bg-orange-600 text-white font-semibold">CUSTOMER HERE</Badge>
-                                    )}
-                                  </div>
-                                )}
-                                
-                              </div>
-                            </div>
-                          </div>
-                          
-                          <div className="text-base sm:text-lg text-gray-600 font-medium">
-                            {new Date(order.created_at).toLocaleDateString()} • {new Date(order.created_at).toLocaleTimeString()}
-                          </div>
-                          {order.scheduled_delivery_at && (
-                            <div className="mt-1 text-sm font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1 inline-flex items-center gap-1">
-                              📅 Scheduled: {new Date(order.scheduled_delivery_at).toLocaleDateString()} at {new Date(order.scheduled_delivery_at).toLocaleTimeString()}
-                            </div>
-                          )}
-                        </div>
-                        
-                        {/* Customer Info */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
-                          <div className="flex items-center gap-2 sm:gap-3 p-2 sm:p-3 bg-white rounded-lg border border-gray-200 shadow-sm">
-                            <div className="w-5 h-5 sm:w-6 sm:h-6 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
-                              <User className="h-3 w-3 sm:h-4 sm:w-4 text-blue-600" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="font-medium text-sm sm:text-base text-gray-900 break-words">{order.profile_name || 'Unknown'}</div>
-                              <div className="text-xs sm:text-sm text-gray-600">Customer</div>
-                            </div>
-                            <Badge variant="outline" className="ml-auto bg-green-50 text-green-700 border-green-300 text-xs sm:text-sm px-2 py-1 flex-shrink-0">
-                              {order.customer_total_orders || 0}
-                            </Badge>
-                          </div>
-                          
-                          <div className="flex items-center gap-2 sm:gap-3 p-2 sm:p-3 bg-white rounded-lg border border-gray-200 shadow-sm">
-                            <div className="w-5 h-5 sm:w-6 sm:h-6 bg-purple-100 rounded-full flex items-center justify-center flex-shrink-0">
-                              <Phone className="h-3 w-3 sm:h-4 sm:w-4 text-purple-600" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="font-medium text-sm sm:text-base text-gray-900 break-words">{order.wa_id || 'No ID'}</div>
-                              <div className="text-xs sm:text-sm text-gray-600">Phone/ID</div>
-                            </div>
-                          </div>
-                        </div>
+  const advanceOrder = async (order: Order, step: { status: string }) => {
+    try {
+      await updateOrderStatus(order.id, step.status);
+      setSuccessMessage(null);
+      // Delivered orders are closed for good on the server, so only earlier steps can be undone.
+      setUndoStep(
+        step.status === "delivered"
+          ? null
+          : { orderId: order.id, from: order.status, label: STATUS_LABEL[step.status] || step.status }
+      );
+      if (step.status === "delivered") setSuccessMessage(`Order #${order.id} is done`);
+    } catch (stepError) {
+      setError(`Order #${order.id} was not updated. ${stepError instanceof Error ? stepError.message : "Please try again."}`);
+    }
+  };
 
-                        {/* Coupon Banner */}
-                        {order.coupon_code && (
-                          <div className="mt-2 flex items-center gap-2 px-3 py-2 bg-amber-50 border border-amber-300 rounded-lg">
-                            <span className="text-base">🏷️</span>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="font-semibold text-amber-900 text-sm">Coupon:</span>
-                                <span className="font-mono font-bold text-amber-800 tracking-wider text-sm">{order.coupon_code}</span>
-                              </div>
-                              {couponVerifyByOrder[order.id]?.template_name && (
-                                <div className="mt-0.5 text-xs text-amber-700 italic">{couponVerifyByOrder[order.id].template_name}</div>
-                              )}
-                              {couponVerifyByOrder[order.id]?.status === "valid" && (couponVerifyByOrder[order.id]?.verifiedDiscount || 0) > 0 && (() => {
-                                const verified = couponVerifyByOrder[order.id];
-                                const pct = verified?.discount_percentage || 0;
-                                return (
-                                  <div className="mt-1.5 text-xs font-semibold text-emerald-800 space-y-0.5">
-                                    <div>Discount: -{Math.round(verified.verifiedDiscount || 0).toLocaleString()} RWF ({Number(pct).toFixed(0)}%)</div>
-                                    <div className="text-emerald-700">Final: {formatCurrency(Math.max(calculateOrderTotal(order) - Number(verified.verifiedDiscount || 0), 0))}</div>
-                                    {verified.remaining_uses != null && (
-                                      <div className="text-amber-600">Uses left: {verified.remaining_uses}</div>
-                                    )}
-                                  </div>
-                                );
-                              })()}
-                              {couponVerifyByOrder[order.id]?.status === "invalid" && couponVerifyByOrder[order.id]?.error && (
-                                <div className="mt-1 text-xs font-medium text-red-700">
-                                  {couponVerifyByOrder[order.id]?.error}
-                                </div>
-                              )}
-                            </div>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={
-                                couponVerifyByOrder[order.id]?.status === "loading" ||
-                                ((couponVerifyByOrder[order.id]?.cooldownUntil || 0) > Date.now())
-                              }
-                              onClick={() => handleVerifyCouponLive(order)}
-                              className="h-7 px-2 text-xs border-amber-400 text-amber-800 hover:bg-amber-100"
-                              title="Validate coupon against api.fidloy.com"
-                            >
-                              {couponVerifyByOrder[order.id]?.status === "loading"
-                                ? "Verifying..."
-                                : ((couponVerifyByOrder[order.id]?.cooldownUntil || 0) > Date.now())
-                                  ? `Wait ${Math.max(1, Math.ceil(((couponVerifyByOrder[order.id]?.cooldownUntil || 0) - Date.now()) / 1000))}s`
-                                  : "Validate (Fidloy)"}
-                            </Button>
-                            {couponVerifyByOrder[order.id]?.status === "valid" ? (
-                              <span className="text-xs font-semibold text-emerald-700 bg-emerald-100 border border-emerald-300 rounded-full px-2 py-0.5 flex-shrink-0">✓ Verified + Redeemed</span>
-                            ) : couponVerifyByOrder[order.id]?.status === "invalid" ? (
-                              <span className="text-xs font-semibold text-red-700 bg-red-100 border border-red-300 rounded-full px-2 py-0.5 flex-shrink-0">✗ Invalid</span>
-                            ) : order.coupon_redeem_status === 'success' ? (
-                              <span className="text-xs font-semibold text-green-700 bg-green-100 border border-green-300 rounded-full px-2 py-0.5 flex-shrink-0">✓ Redeemed</span>
-                            ) : (
-                              <span className="text-xs font-semibold text-amber-700 bg-amber-100 border border-amber-300 rounded-full px-2 py-0.5 flex-shrink-0">Pending</span>
-                            )}
-                          </div>
-                        )}
-                      </CardHeader>
+  const undoLastStep = async () => {
+    if (!undoStep) return;
+    const { orderId, from } = undoStep;
+    setUndoStep(null);
+    try {
+      const response = await fetch(`/api/orders/${orderId}/status`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        // Correcting a slip must not send the customer another message.
+        body: JSON.stringify({ status: from, notify_customer: false }),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      setSuccessMessage(`Order #${orderId} moved back to ${STATUS_LABEL[from.toLowerCase()] || from}`);
+      await refreshOrders(true, true);
+    } catch {
+      setError(`Order #${orderId} could not be moved back. Use Change status on its card.`);
+    }
+  };
 
-                      <CardContent className="space-y-6 p-6 sm:p-7 md:p-8">
-                        {/* Rider Information Section - Prominent display on card */}
-                        {(order.rider_name || order.rider_phone) && (
-                          <div className="bg-gradient-to-r from-blue-50 to-cyan-50 rounded-xl p-4 sm:p-5 border-2 border-blue-300 shadow-md">
-                            <div className="flex items-center gap-2 mb-3">
-                              <Truck className="h-5 w-5 text-blue-600" />
-                              <h4 className="font-bold text-blue-900 text-base sm:text-lg">🚚 Delivery Rider Assigned</h4>
-                            </div>
-                            <div className="space-y-2">
-                              {order.rider_name && (
-                                <div className="flex items-center gap-2">
-                                  <User className="h-4 w-4 text-blue-600" />
-                                  <span className="font-semibold text-gray-900 text-sm sm:text-base">Name: {order.rider_name}</span>
-                                </div>
-                              )}
-                              {order.rider_phone && (
-                                <div className="flex items-center gap-2">
-                                  <Phone className="h-4 w-4 text-blue-600" />
-                                  <span className="text-gray-700 text-sm sm:text-base">Phone: {order.rider_phone}</span>
-                                </div>
-                              )}
-                              {order.rider_assigned_at && (
-                                <div className="flex items-center gap-2 text-xs sm:text-sm text-gray-600 mt-2 pt-2 border-t border-blue-200">
-                                  <Clock className="h-3 w-3" />
-                                  <span>Assigned: {new Date(order.rider_assigned_at).toLocaleString()}</span>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                        
-                        {/* Food Items - Table Format */}
-                          <div className="bg-white rounded-xl p-6 sm:p-7 border-2 border-gray-200 shadow-sm">
-                          <div className="flex items-center gap-3 mb-4">
-                                <span className="text-xl sm:text-2xl">🍽️</span>
-                                <h4 className="font-bold text-base sm:text-lg text-gray-800">Food Items</h4>
-                            </div>
-                            
-                          {/* Parse and display all items: split main vs add-ons using raw item (before order fallbacks) to avoid duplicates */}
-                                      {(() => {
-                                        try {
-                              let rawItems: any[] = [];
-                              if (order.items) {
-                                const parsed = typeof order.items === 'string' ? JSON.parse(order.items) : order.items;
-                                rawItems = Array.isArray(parsed) ? parsed : [];
-                              }
-                              if (rawItems.length === 0) {
-                                const orderIngredients = Array.isArray(order.ingredients) ? order.ingredients : (order.ingredients ? [order.ingredients] : []);
-                                rawItems = [{
-                                  size: order.size || '',
-                                  quantity: order.quantity || 1,
-                                  ingredients: orderIngredients,
-                                  spice_level: order.spice_level || 'None',
-                                  sauce: order.sauce || 'None',
-                                  price: 0,
-                                  product_id: null,
-                                  preset_id: null
-                                }];
-                              }
+  const renderOrderCard = (order: Order) => {
+    const pricing = getVerifiedPricingBreakdown(order);
+    const verify = couponVerifyByOrder[order.id];
+    const waitSeconds = Math.ceil(((verify?.cooldownUntil || 0) - Date.now()) / 1000);
+    const step = nextStepFor(order);
+    const status = (order.status || "").toLowerCase();
+    const couponState: { state: string; tone: "neutral" | "good" | "bad" } =
+      verify?.status === "loading"
+        ? { state: "Checking…", tone: "neutral" }
+        : verify?.status === "valid"
+          ? { state: `✓ Valid${pricing.hasVerifiedDiscount ? `, −${formatCurrency(Math.round(pricing.appliedDiscount))}` : ""}`, tone: "good" }
+          : verify?.status === "invalid"
+            ? { state: `✗ ${verify.error || "Not valid"}`, tone: "bad" }
+            : order.coupon_redeem_status === "success"
+              ? { state: "✓ Used on this order", tone: "good" }
+              : { state: "Not checked yet", tone: "neutral" };
+    const discountNote = [
+      pricing.hasLoyaltyDiscount
+        ? `${formatCurrency(pricing.subtotal)} − ${formatCurrency(pricing.loyaltyDiscount)} ${order.coupon_code ? "discount" : "loyalty discount"}`
+        : "",
+      pricing.hasVerifiedDiscount ? `− ${formatCurrency(Math.round(pricing.appliedDiscount))} coupon` : "",
+    ].filter(Boolean).join(" ");
 
-                              const isAddonItem = (it: any) => {
-                                if (it.type === 'addon') return true;
-                                const noMainShape = !(it.size && String(it.size).trim()) && (!it.ingredients || !Array.isArray(it.ingredients) || it.ingredients.length === 0);
-                                const hasName = it.name != null && String(it.name).trim() !== '';
-                                const noIds = it.product_id == null && it.preset_id == null;
-                                return hasName && noIds && noMainShape;
-                              };
-                              const rawMain = rawItems.filter((it: any) => !isAddonItem(it));
-                              const rawAddons = rawItems.filter((it: any) => isAddonItem(it));
-
-                              const mainItems = rawMain.map((item: any) => ({
-                                name: item.name || '',
-                                size: item.size || order.size || '',
-                                quantity: item.quantity || order.quantity || 1,
-                                ingredients: (item.ingredients && Array.isArray(item.ingredients) && item.ingredients.length > 0) ? item.ingredients : (Array.isArray(order.ingredients) && order.ingredients.length > 0 ? order.ingredients : []),
-                                spice_level: (item.spice_level && item.spice_level !== 'None' && item.spice_level !== 'none' && item.spice_level !== '') ? item.spice_level : (order.spice_level && order.spice_level !== 'None' && order.spice_level !== 'none' && order.spice_level !== '' ? order.spice_level : 'None'),
-                                sauce: (item.sauce && item.sauce !== 'None' && item.sauce !== 'none' && item.sauce !== '') ? item.sauce : (order.sauce && order.sauce !== 'None' && order.sauce !== 'none' && order.sauce !== '' ? order.sauce : 'None'),
-                                price: item.price || 0,
-                                product_display_name: item.product_display_name ?? null,
-                                product_label: item.product_label ?? null,
-                              }));
-
-                              const addonByName = new Map<string, { name: string; quantity: number; price: number }>();
-                              for (const it of rawAddons) {
-                                const name = (it.name || 'Add-on').trim() || 'Add-on';
-                                const qty = typeof it.quantity === 'number' ? it.quantity : parseInt(String(it.quantity), 10) || 1;
-                                const price = typeof it.price === 'number' ? it.price : parseFloat(String(it.price)) || 0;
-                                const existing = addonByName.get(name);
-                                if (existing) {
-                                  existing.quantity += qty;
-                                  existing.price += price * qty;
-                                } else {
-                                  addonByName.set(name, { name, quantity: qty, price: price * qty });
-                                }
-                              }
-                              for (const it of rawMain) {
-                                const addons = it.addons && Array.isArray(it.addons) ? it.addons : [];
-                                for (const a of addons) {
-                                  const name = (a.name || 'Add-on').trim() || 'Add-on';
-                                  const price = typeof a.price === 'number' ? a.price : parseFloat(String(a.price)) || 0;
-                                  const existing = addonByName.get(name);
-                                  if (existing) {
-                                    existing.quantity += 1;
-                                    existing.price += price;
-                                  } else {
-                                    addonByName.set(name, { name, quantity: 1, price });
-                                  }
-                                }
-                              }
-                              const addonOnlyItems = Array.from(addonByName.values());
-
-                              if (mainItems.length === 0 && addonOnlyItems.length === 0) {
-                                return <div className="text-center p-4 text-gray-500 italic">No items found</div>;
-                              }
-
-                              return (
-                                <div className="overflow-x-auto space-y-3">
-                                  {addonOnlyItems.length > 0 && (
-                                    <div className="p-3 bg-amber-50 rounded-lg border border-amber-200">
-                                      <span className="text-xs font-semibold text-amber-800">Add-ons: </span>
-                                      <span className="text-sm text-amber-900">
-                                        {addonOnlyItems.map((row: { name: string; quantity: number; price: number }) =>
-                                          `${row.name}${row.quantity > 1 ? ` ×${row.quantity}` : ''}${row.price > 0 ? ` (${Number(row.price).toLocaleString()} RWF)` : ''}`
-                                        ).join(', ')}
-                                      </span>
-                                    </div>
-                                  )}
-                                  {mainItems.length > 0 && (
-                                  <table className="w-full border-collapse">
-                                    <thead>
-                                      <tr className="bg-gradient-to-r from-green-50 to-blue-50 border-b-2 border-gray-300">
-                                        <th className="text-left p-3 text-xs sm:text-sm font-bold text-gray-700">#</th>
-                                        <th className="text-left p-3 text-xs sm:text-sm font-bold text-gray-700">Size</th>
-                                        <th className="text-left p-3 text-xs sm:text-sm font-bold text-gray-700">Qty</th>
-                                        <th className="text-left p-3 text-xs sm:text-sm font-bold text-gray-700">Ingredients</th>
-                                        <th className="text-left p-3 text-xs sm:text-sm font-bold text-gray-700">Spice</th>
-                                        <th className="text-left p-3 text-xs sm:text-sm font-bold text-gray-700">Sauce</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody>
-                                      {mainItems.map((item: any, idx: number) => {
-                                        // Get ingredients - ensure it's always an array
-                                        const itemIngredients: string[] = Array.isArray(item.ingredients) && item.ingredients.length > 0
-                                          ? item.ingredients
-                                          : (Array.isArray(order.ingredients) && order.ingredients.length > 0
-                                              ? order.ingredients
-                                              : []);
-                                        
-                                        // Get product name - prefer item size, fallback to order size
-                                        // CRITICAL: The size field now contains the product display name
-                                        let rawSize = item.size || order.size;
-                                        // If size is N/A, try multiple fallbacks
-                                        if (!rawSize || rawSize === 'N/A' || rawSize.trim() === '') {
-                                          // Try to get from item directly
-                                          rawSize = item.size;
-                                          // If still N/A, try order size
-                                          if (!rawSize || rawSize === 'N/A') {
-                                            rawSize = order.size;
-                                          }
-                                        }
-                                        // Get the validated product name
-                                        let productName = getBreadChoice(rawSize, item);
-                                        
-                                        // CRITICAL: Never show "Custom Item" - validate against known product names
-                                        if (productName === '⚠️ Product Name Missing' || productName === 'Size Missing') {
-                                          // Try to infer from other data, but use a valid product name
-                                          // Check if we can infer from size patterns
-                                          const sizeLower = (rawSize || '').toLowerCase();
-                                          if (sizeLower.includes('wrap')) {
-                                            productName = 'Fresh Wrap'; // Default wrap
-                                          } else if (sizeLower.includes('large')) {
-                                            productName = 'Large Sandwich';
-                                          } else if (sizeLower.includes('medium')) {
-                                            productName = 'Medium Sandwich';
-                                          } else if (sizeLower.includes('small')) {
-                                            productName = 'Small Sandwich';
-                                          } else if (sizeLower.includes('shawarma')) {
-                                            productName = 'Shawarma Pro Max';
-                                          } else {
-                                            // Last resort: show error but don't use "Custom Item"
-                                            productName = '⚠️ Product Name Missing';
-                                          }
-                                        }
-                                        
-                                        // Format the product name for display with emoji
-                                        const displaySize = getSizeDisplayName(productName);
-                                        const coffeeParsed = parseCoffeeItem(item);
-                                        // Prefer saved product_label (e.g. "Medium Sandwich", "Light Twister (Wrap)", "Ultimate Combo (Large Sandwich)")
-                                        const sizeColumnLabel = item.product_label
-                                          || (item.product_display_name ? `${item.name || displaySize} (${item.product_display_name})` : null);
-                                        
-                                        // Clean spice - remove any "Drinks:" contamination
-                                        let itemSpice = (item.spice_level && item.spice_level !== 'None' && item.spice_level !== 'none' && item.spice_level !== '')
-                                          ? item.spice_level
-                                          : (order.spice_level && order.spice_level !== 'None' && order.spice_level !== 'none' && order.spice_level !== ''
-                                              ? order.spice_level
-                                              : 'None');
-                                        // Remove "Drinks:" text from spice
-                                        itemSpice = itemSpice.split('Drinks:')[0].split('🥤')[0].trim();
-                                        
-                                        // Clean sauce - remove "Drinks:" and corrupted characters
-                                        let itemSauce = (item.sauce && item.sauce !== 'None' && item.sauce !== 'none' && item.sauce !== '')
-                                          ? item.sauce
-                                          : (order.sauce && order.sauce !== 'None' && order.sauce !== 'none' && order.sauce !== ''
-                                              ? order.sauce
-                                              : 'None');
-                                        // CRITICAL: Remove price information contamination
-                                        // Remove patterns like "Regular Wrap x1 - Price 6500 RWF each - Total 6500 RWF"
-                                        itemSauce = itemSauce
-                                          .replace(/\s*[A-Za-z\s]+Wrap\s*x\d+.*?Price.*?RWF.*?/gi, '')  // Remove wrap price info
-                                          .replace(/\s*[A-Za-z\s]+Sandwich\s*x\d+.*?Price.*?RWF.*?/gi, '')  // Remove sandwich price info
-                                          .replace(/\s*Price\s*[\d,]+\s*RWF.*?/gi, '')  // Remove "Price X RWF"
-                                          .replace(/\s*Total\s*[\d,]+\s*RWF.*?/gi, '')  // Remove "Total X RWF"
-                                          .replace(/\s*x\d+.*?/gi, '')  // Remove "x1", "x2", etc.
-                                          .replace(/\s*Ingredients.*?$/gi, '')  // Remove "Ingredients" text
-                                          .split('Drinks:')[0]  // Remove everything after "Drinks:"
-                                          .split('🥤')[0]       // Remove everything after drinks emoji
-                                          .split('Food Total:')[0]  // Remove "Food Total:"
-                                          .split('Delivery:')[0]    // Remove "Delivery:"
-                                          .replace(/\s*(Regular|Fresh|Signature)\s+Wrap\s*/gi, '')  // Remove product names
-                                          .replace(/\s*(Large|Medium|Small)\s+Sandwich\s*/gi, '')  // Remove product names
-                                          .replace(/\s*Shawarma\s*(Pro\s+Max)?\s*/gi, '')  // Remove product names
-                                          .replace(/[^\w\s-]/g, '')  // Remove corrupted emoji characters but keep word chars, spaces, hyphens
-                                          .replace(/\s+/g, ' ')      // Normalize whitespace
-                                          .trim();
-                                        // If sauce is empty after cleaning, set to 'None'
-                                        if (!itemSauce || itemSauce === '') {
-                                          itemSauce = 'None';
-                                        }
-                                        
-                                        const rowQuantity = item.quantity || order.quantity || 1;
-                                        const coffeeSize = (item.size || order.size || '').trim();
-                                        const coffeeDisplay = `${idx + 1}. 🥪 ${coffeeParsed.type || item.name || 'Coffee'}${coffeeSize ? ` (${coffeeSize})` : ''} (x${rowQuantity})`;
-
-                                        if (coffeeParsed.isCoffee) {
-                                          return (
-                                            <tr key={idx} className="border-b border-gray-200 bg-amber-50/40">
-                                              <td className="p-3 text-xs sm:text-sm font-semibold text-gray-600">{idx + 1}</td>
-                                              <td className="p-3 text-xs sm:text-sm font-semibold text-gray-800" colSpan={5}>
-                                                {coffeeDisplay}
-                                              </td>
-                                            </tr>
-                                          );
-                                        }
-
-                                                              return (
-                                          <tr key={idx} className="border-b border-gray-200 hover:bg-gray-50">
-                                            <td className="p-3 text-xs sm:text-sm font-semibold text-gray-600">{idx + 1}</td>
-                                            <td className="p-3 text-xs sm:text-sm font-semibold text-gray-800">
-                                              {sizeColumnLabel != null ? (
-                                                sizeColumnLabel
-                                              ) : (
-                                                displaySize
-                                              )}
-                                            </td>
-                                            <td className="p-3 text-xs sm:text-sm text-gray-700">×{rowQuantity}</td>
-                                            <td className="p-3 text-xs sm:text-sm">
-                                              {itemIngredients.length > 0 ? (
-                                                  <div className="flex flex-wrap gap-1">
-                                                  {itemIngredients.map((ing: string, ingIdx: number) => (
-                                                    <span key={ingIdx} className="px-1.5 py-0.5 bg-blue-100 text-blue-700 text-xs rounded capitalize">
-                                                      {ing.replace('-', ' ')}
-                                                      </span>
-                                                    ))}
-                                                                      </div>
-                                              ) : (
-                                                <span className="text-gray-400 text-xs italic">No ingredients listed</span>
-                                              )}
-                                            </td>
-                                            <td className="p-3 text-xs sm:text-sm text-gray-700 capitalize">
-                                              {itemSpice}
-                                            </td>
-                                            <td className="p-3 text-xs sm:text-sm text-gray-700 capitalize">
-                                              {itemSauce !== 'None' ? itemSauce.replace('-', ' ') : 'None'}
-                                            </td>
-                                          </tr>
-                                        );
-                                      })}
-                                    </tbody>
-                                  </table>
-                                  )}
-                                                                      </div>
-                              );
-                            } catch (error) {
-                              console.error('Error parsing items:', error);
-                              return (
-                                <div className="text-center p-4 text-red-600 text-sm">
-                                  Error displaying items. Showing legacy format.
-                                                                      </div>
-                              );
-                            }
-                                                            })()}
-                                                  </div>
-                                                  
-                        {/* Drinks Section - Always show */}
-                                                      {(() => {
-                          try {
-                            let drinks: any[] = [];
-                            if (order.drinks) {
-                              if (typeof order.drinks === 'string') {
-                                try {
-                                  drinks = JSON.parse(order.drinks);
-                                } catch (e) {
-                                  console.error('Error parsing drinks JSON:', e, order.drinks);
-                                  drinks = [];
-                                }
-                              } else if (Array.isArray(order.drinks)) {
-                                drinks = order.drinks;
-                              }
-                            }
-                            
-                            // Clean up drink names (remove leading commas, trim whitespace)
-                            drinks = drinks.map((drink: any) => ({
-                              ...drink,
-                              name: drink.name ? drink.name.replace(/^,\s*/, '').trim() : 'Drink'
-                            }));
-                            
-                            console.log('Parsed drinks:', drinks);
-                            
-                                                        return (
-                              <div className="bg-white rounded-xl p-6 sm:p-7 border-2 border-gray-200 shadow-sm">
-                                <div className="flex items-center gap-3 mb-4">
-                                  <span className="text-xl sm:text-2xl">🥤</span>
-                                  <h4 className="font-bold text-base sm:text-lg text-gray-800">Drinks</h4>
-                                                                </div>
-                                {Array.isArray(drinks) && drinks.length > 0 ? (
-                                  <div className="space-y-2">
-                                    {drinks.map((drink: any, idx: number) => (
-                                      <div key={idx} className="flex items-center justify-between p-3 bg-blue-50 rounded-lg border border-blue-200">
-                                        <div className="flex items-center gap-3">
-                                          <span className="text-lg">🥤</span>
-                                          <div>
-                                            <div className="font-semibold text-gray-800">{drink.name || 'Drink'}</div>
-                                            <div className="text-xs text-gray-600">Quantity: ×{drink.quantity || 1}</div>
-                                                                </div>
-                                                              </div>
-                                        <div className="text-sm font-semibold text-green-600">
-                                          {drink.price ? `${drink.price.toLocaleString()} RWF` : '1,500 RWF'}
-                                                                </div>
-                                                                </div>
-                                                                  ))}
-                                                                </div>
-                                ) : (
-                                  <div className="text-center py-4 text-gray-500 text-sm italic">
-                                    None
-                                                              </div>
-                                                            )}
-                                                                </div>
-                            );
-                                        } catch (error) {
-                            console.error('Error displaying drinks:', error, order.drinks);
-                            return (
-                              <div className="bg-white rounded-xl p-6 sm:p-7 border-2 border-gray-200 shadow-sm">
-                                <div className="flex items-center gap-3 mb-4">
-                                  <span className="text-xl sm:text-2xl">🥤</span>
-                                  <h4 className="font-bold text-base sm:text-lg text-gray-800">Drinks</h4>
-                                    </div>
-                                <div className="text-center py-4 text-gray-500 text-sm italic">
-                                  None
-                                  </div>
-                                    </div>
-                            );
-                                        }
-                                      })()}
-
-                        {/* Delivery Info with OpenStreetMap */}
-                        {(() => {
-                          // Check if location is valid - accept coordinates, addresses, or any non-default value
-                          const deliveryInfo = order.delivery_info || '';
-                          const deliveryInfoLower = deliveryInfo.toLowerCase().trim();
-                          
-                          const isInvalidLocation = 
-                            deliveryInfoLower === '' ||
-                            deliveryInfoLower === 'to be arranged with delivery person' ||
-                            deliveryInfoLower === 'location shared' ||
-                            deliveryInfoLower === 'none';
-                          
-                          // Prefer backend-parsed coordinates, fallback to frontend parsing
-                          let latitude: number | null = null;
-                          let longitude: number | null = null;
-                          let address: string = deliveryInfo;
-                          
-                          if (order.delivery_latitude !== null && order.delivery_latitude !== undefined &&
-                              order.delivery_longitude !== null && order.delivery_longitude !== undefined) {
-                            // Use backend-parsed coordinates
-                            latitude = order.delivery_latitude;
-                            longitude = order.delivery_longitude;
-                            address = order.delivery_address || deliveryInfo;
-                          } else {
-                            // Fallback to frontend parsing
-                            const parsed = parseCoordinates(deliveryInfo);
-                            latitude = parsed.latitude;
-                            longitude = parsed.longitude;
-                            address = parsed.address;
-                          }
-                          
-                          // Check if we have valid coordinates
-                          const hasValidCoordinates = latitude !== null && longitude !== null && 
-                            !isNaN(latitude) && !isNaN(longitude) &&
-                            latitude >= -90 && latitude <= 90 &&
-                            longitude >= -180 && longitude <= 180;
-                          
-                          if (!isInvalidLocation || hasValidCoordinates) {
-                            // Format coordinates for external maps
-                            let mapsQuery = deliveryInfo;
-                            if (hasValidCoordinates) {
-                              mapsQuery = `${latitude},${longitude}`;
-                            }
-                            
-                            return (
-                              <div className="bg-white border-2 border-blue-200 rounded-lg p-4 sm:p-5 shadow-lg">
-                                <div className="flex items-center gap-3 mb-4">
-                                  <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
-                                    <span className="text-xl">🚚</span>
-                                  </div>
-                                  <div className="flex-1">
-                                    <h3 className="text-lg sm:text-xl font-bold text-blue-900">Delivery Location</h3>
-                                    {address && !hasValidCoordinates && (
-                                      <div className="text-sm text-blue-700 mt-1 bg-blue-50 p-2 rounded-lg border border-blue-200">
-                                        {address}
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                                
-                                {/* Delivery Address Information */}
-                                {hasValidCoordinates ? (
-                                  <div className="mb-4">
-                                    <DeliveryMap
-                                      id={order.id}
-                                      latitude={latitude!}
-                                      longitude={longitude!}
-                                      address={address}
-                                      height="300px"
-                                      zoom={15}
-                                    />
-                                  </div>
-                                ) : (
-                                  <div className="text-sm text-blue-700 mb-4 bg-blue-50 p-3 rounded-lg border border-blue-200">
-                                    {deliveryInfo}
-                                  </div>
-                                )}
-                                
-                                {/* Action Buttons */}
-                                <div className="flex flex-wrap gap-2">
-                                  <Button
-                                    onClick={() => copyDeliveryInfo(order)}
-                                    className="inline-flex items-center gap-2 px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors text-sm font-medium"
-                                  >
-                                    <Copy size={16} />
-                                    Copy Address
-                                  </Button>
-                                </div>
-                              </div>
-                            );
-                          }
-                          return null;
-                        })()}
-                        {(!order.delivery_info || 
-                          order.delivery_info.trim() === '' || 
-                          order.delivery_info.toLowerCase() === 'to be arranged with delivery person' ||
-                          order.delivery_info.toLowerCase() === 'location shared') && (
-                          <div className="bg-white border-2 border-orange-200 rounded-lg p-3 shadow-sm">
-                            <div className="flex items-center gap-3">
-                              <div className="w-8 h-8 bg-orange-100 rounded-full flex items-center justify-center">
-                                <span className="text-lg">⚠️</span>
-                              </div>
-                              <div className="flex-1">
-                                <h3 className="text-lg font-bold text-orange-900">Location Required</h3>
-                                <div className="text-sm text-orange-700 mt-2 bg-orange-50 p-2 rounded-lg border border-orange-200">
-                                  ⚠️ Please contact customer to get delivery location
-                                </div>
-                                <Button
-                                  onClick={() => requestLocation(order.id, order.wa_id)}
-                                  className="mt-3 w-full sm:w-auto inline-flex items-center gap-2 px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors text-sm font-medium"
-                                >
-                                  <span>📍</span>
-                                  Request Location from Customer
-                                </Button>
-                              </div>
-                            </div>
-                          </div>
-                        )}
-
-                      </CardContent>
-                    </Card>
-                  );
+    return (
+      <OrderCard
+        key={order.id}
+        order={order}
+        items={cardItemsOf(order)}
+        ago={minutesAgoLabel(order.created_at)}
+        total={formatCurrency(pricing.hasVerifiedDiscount ? pricing.verifiedPayableTotal : pricing.payableTotal)}
+        discountNote={discountNote}
+        statusNote={["pending", "acknowledged", "out_for_delivery"].includes(status) ? STATUS_LABEL[status] : undefined}
+        isNew={statusGroupOf(order.status) === "new"}
+        step={step}
+        busy={updatingOrders.has(order.id)}
+        coupon={{
+          ...couponState,
+          buttonLabel: waitSeconds > 0 ? "Checked just now" : "Check coupon",
+          disabled: verify?.status === "loading" || waitSeconds > 0,
+          onCheck: () => void handleVerifyCouponLive(order),
+        }}
+        onStep={() => step && void advanceOrder(order, step)}
+        onDetails={() => openOrderModal(order)}
+        onChat={() => setChatWidgetState({ open: true, waId: order.wa_id, customerName: order.profile_name, orderId: order.id })}
+        onMarkPaid={() => void markPaymentReceived(order.id)}
+        onAskLocation={() => void requestLocation(order.id, order.wa_id)}
+        onCopyAddress={() => void copyDeliveryInfo(order)}
+        changeStatus={
+          <OrderStatusDialog
+            orderId={order.id}
+            currentStatus={order.status}
+            customerName={order.profile_name}
+            phoneNumber={order.wa_id}
+            token={token}
+            onStatusUpdated={handleOrderStatusUpdated}
+          />
+        }
+      />
+    );
   };
 
   return (
-    <div className="min-h-screen bg-[#f5f7fb] p-2 sm:p-3 md:p-4">
-      {/* Header */}
-      <div className="mb-3 sm:mb-4 md:mb-5">
-        <div className="rounded-2xl border border-gray-200 bg-white px-3 sm:px-5 py-3 sm:py-4 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
-            <div className="flex items-center gap-3 sm:gap-5 min-w-0">
-              <button
-                type="button"
-                onClick={() => setSidebarOpen((open) => !open)}
-                aria-expanded={sidebarOpen}
-                aria-label={sidebarOpen ? "Hide menu" : "Show menu"}
-                className="md:hidden h-11 px-3 rounded-lg border border-gray-200 text-gray-700 hover:bg-gray-50 inline-flex items-center justify-center gap-2 text-sm font-semibold"
-              >
-                <Menu className="h-5 w-5" aria-hidden="true" />
-                Menu
-              </button>
-              <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-                <img
-                  src="/logo.png"
-                  alt="KBL Bites Logo"
-                  className="w-8 h-8 sm:w-10 sm:h-10 object-contain"
-                />
-                <div className="min-w-0 hidden sm:block">
-                  <h1 className="text-xl sm:text-2xl font-extrabold text-green-600 leading-tight whitespace-nowrap">KBL Bites</h1>
-                  <p className="hidden lg:block text-[10px] sm:text-xs text-gray-500 font-semibold tracking-wide uppercase truncate">QUICK • FRESH • SATISFYING</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="hidden xl:flex items-center gap-3 lg:gap-5">
-              <div className="h-10 px-4 rounded-xl border border-gray-200 bg-white inline-flex items-center gap-2 text-sm font-semibold text-gray-700">
-                <MapPin className="h-4 w-4 text-gray-500" aria-hidden="true" />
-                <span>Branch: Main Branch</span>
-              </div>
-              <div className="h-10 px-4 rounded-xl bg-green-50 text-green-700 inline-flex items-center gap-2 text-sm font-semibold border border-green-100">
-                <span className="h-2.5 w-2.5 rounded-full bg-green-500" />
-                <span>Online</span>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 sm:gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  // Go where the alert is: messages first if there are unread ones, otherwise the orders board.
-                  handleTabChange(notificationSystem.notifications.newMessages > 0 ? "messages" : "orders");
-                }}
-                className="h-10 px-3 rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50 inline-flex items-center justify-center gap-2 text-sm font-semibold"
-                title="New orders and messages"
-              >
-                <Bell className="h-5 w-5" aria-hidden="true" />
-                <span>Alerts</span>
-                <span className="h-5 min-w-[20px] rounded-full bg-red-600 text-white text-[11px] font-bold flex items-center justify-center px-1">{notificationSystem.notifications.newOrders + notificationSystem.notifications.newMessages}</span>
-              </button>
-              <button className="hidden lg:inline-flex h-10 px-4 rounded-xl bg-green-600 text-white font-semibold items-center gap-2 hover:bg-green-700">
-                <Plus className="h-4 w-4" />
-                <span>New Order</span>
-              </button>
-              <button
-                onClick={() => {
+    <div className="flex min-h-screen flex-col bg-[#F4F6F2] text-[#13201A]">
+      <header className="z-40 flex flex-wrap items-center gap-3 border-b md:sticky md:top-0 border-[#DDE4DE] bg-white px-3 py-2.5 sm:px-5">
+        <button
+          type="button"
+          onClick={() => setSidebarOpen((open) => !open)}
+          aria-expanded={sidebarOpen}
+          className={`${topButton} md:hidden`}
+        >
+          <Menu className="h-[18px] w-[18px]" aria-hidden="true" />
+          Menu
+        </button>
+        <div className="mr-2 flex items-center gap-2.5">
+          <div className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-green-700 text-sm font-extrabold text-white" aria-hidden="true">KBL</div>
+          <div>
+            <div className="text-lg font-extrabold leading-tight text-green-700">KBL Bites</div>
+            <div className="text-xs font-semibold text-[#5B675F]">Kitchen dashboard</div>
+          </div>
+        </div>
+        <span className="hidden items-center gap-2 whitespace-nowrap text-[15px] font-semibold lg:inline-flex">
+          <MapPin className="h-[18px] w-[18px]" aria-hidden="true" />
+          Branch: Main Branch
+        </span>
+        <LiveStatus isLive={isLiveEventsConnected && !ordersProblem} lastUpdate={lastFetch} />
+        <button type="button" onClick={handleManualRefresh} disabled={isPolling} className={topButton} title="Load the latest orders now">
+          <RefreshCw className={`h-[18px] w-[18px] ${isPolling ? "animate-spin" : ""}`} aria-hidden="true" />
+          {refreshSuccess ? "Up to date" : "Refresh now"}
+        </button>
+        <div className="ml-auto flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setAlertsOpen((open) => !open)}
+            aria-expanded={alertsOpen}
+            className={topButton}
+            title="New orders and messages"
+          >
+            <Bell className="h-[18px] w-[18px]" aria-hidden="true" />
+            Alerts
+            <span className={`rounded-full px-2 py-0.5 text-[13px] font-semibold ${alerts.length > 0 ? "bg-orange-700 text-white" : "bg-gray-200 text-gray-700"}`}>
+              {alerts.length}
+            </span>
+          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger className={topButton} title="Account and sign out">
+              <UserCircle2 className="h-[18px] w-[18px]" aria-hidden="true" />
+              Manager
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60 rounded-xl p-2">
+              <DropdownMenuItem className="min-h-[48px] text-[15px] font-semibold" onSelect={() => handleTabChange("config")}>
+                Shop settings
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                className="min-h-[48px] text-[15px] font-semibold text-red-700 focus:text-red-700"
+                onSelect={() => {
                   const ok = window.confirm(
                     "Sign out of the kitchen dashboard?\n\nNew orders won't ring on this device until someone signs in again with the API key."
                   );
                   if (ok) handleLogout();
                 }}
-                className="h-10 px-3 rounded-xl border border-gray-200 text-gray-700 hover:bg-gray-50 inline-flex items-center justify-center gap-2 whitespace-nowrap"
-                title="Sign out of the kitchen dashboard"
-                aria-label="Sign out"
               >
-                <UserCircle2 className="h-5 w-5" />
-                <span className="text-sm font-semibold">Sign out</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-gray-500">
-            <span className="whitespace-nowrap">{orders.length} active orders</span>
-            <div className="flex items-center gap-2">
-              <RealTimeIndicator isConnected={isLiveEventsConnected || isPolling} lastUpdate={lastFetch || new Date()} isPolling={isPolling} />
-              <Button
-                onClick={handleManualRefresh}
-                variant="outline"
-                size="sm"
-                className="h-8 border-green-200 text-green-700 hover:bg-green-50"
-                disabled={isPolling}
-              >
-                <RefreshCw className={`h-3.5 w-3.5 mr-1 ${isPolling ? 'animate-spin' : ''}`} />
-                {refreshSuccess ? 'Up to date' : 'Refresh now'}
-              </Button>
-            </div>
-          </div>
+                Sign out…
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
-      </div>
+      </header>
+
+      {/* Browsers keep a page silent until someone taps it; say so instead of failing quietly. */}
+      {soundEnabled && !soundReady && (
+        <button
+          type="button"
+          onClick={() => void notificationSystem.playTestSound()}
+          className="flex min-h-[56px] w-full items-center justify-center gap-3 bg-orange-700 px-4 py-2 text-center text-base font-bold text-white hover:bg-orange-800"
+        >
+          <Bell className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
+          Alert sound is waiting. Tap here to turn it on.
+        </button>
+      )}
+      {!soundEnabled && (
+        <div className="flex flex-wrap items-center justify-center gap-3 bg-amber-100 px-4 py-2 text-sm font-semibold text-amber-900">
+          Alert sound is switched off on this device.
+          <button type="button" className={topButton} onClick={() => { notificationSystem.setSoundEnabled(true); void notificationSystem.playTestSound(); }}>
+            Turn sound on
+          </button>
+        </div>
+      )}
+      {ordersProblem && (
+        <div role="alert" className="bg-red-700 px-4 py-3 text-center text-sm font-bold text-white">
+          {ordersProblem === "signin"
+            ? "Your sign-in has expired, so new orders can't arrive. Sign out and sign in again."
+            : "Can't reach the server. The board may be out of date. Trying again…"}
+        </div>
+      )}
 
       {/* Main area: labelled side menu + the selected screen */}
-      <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
-        <div className="flex flex-col md:flex-row gap-3 md:gap-4 items-start">
+      <Tabs value={activeTab} onValueChange={handleTabChange} className="flex w-full flex-1 flex-col">
+        <div className="flex flex-1 flex-col items-stretch md:flex-row">
           <nav
             aria-label="Main"
-            className={`${sidebarOpen ? "block" : "hidden"} md:block w-full md:w-60 lg:w-64 flex-shrink-0 rounded-2xl border border-gray-200 bg-white p-2 shadow-sm md:sticky md:top-4`}
+            className={`${sidebarOpen ? "flex" : "hidden"} w-full flex-shrink-0 flex-col gap-1 border-b border-[#DDE4DE] bg-white px-3 py-4 md:flex md:w-[230px] md:border-b-0 md:border-r lg:w-[260px]`}
           >
             {NAV_GROUPS.map((group) => (
-              <div key={group.title} className="mb-1 last:mb-0">
-                <div className="px-3 pt-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-gray-500">{group.title}</div>
+              <div key={group.title} className="mb-2 flex flex-col gap-1 last:mb-0">
+                <div className="px-3 pb-1 pt-2 text-xs font-bold uppercase tracking-wider text-[#5B675F]">{group.title}</div>
                 {group.items.map((item) => {
                   const Icon = item.icon;
                   const active = activeTab === item.value;
@@ -2719,14 +2202,14 @@ ${receiverAddressSection}`;
                         setSidebarOpen(false);
                       }}
                       aria-current={active ? "page" : undefined}
-                      className={`w-full flex items-center gap-3 min-h-[48px] px-3 rounded-xl text-[15px] font-semibold text-left transition-colors ${
-                        active ? "bg-green-50 text-green-800 ring-1 ring-green-200" : "text-gray-700 hover:bg-gray-50"
+                      className={`flex min-h-[48px] w-full items-center gap-3 rounded-[10px] px-3 text-left text-[15px] font-semibold ${
+                        active ? "bg-green-100 text-green-900 shadow-[inset_4px_0_0_#15803D]" : "text-[#2B3A31] hover:bg-[#E6EFE7]"
                       }`}
                     >
                       <Icon className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
                       <span className="flex-1">{item.label}</span>
                       {item.badge > 0 && (
-                        <span className="min-w-[24px] h-6 px-1.5 rounded-full bg-orange-600 text-white text-xs font-bold flex items-center justify-center">
+                        <span className={`rounded-full px-2.5 py-1 text-[13px] font-semibold text-white ${item.value === "messages" ? "bg-blue-700" : "bg-orange-700"}`}>
                           {item.badge}
                         </span>
                       )}
@@ -2737,124 +2220,76 @@ ${receiverAddressSection}`;
             ))}
           </nav>
 
-          <main className="flex-1 min-w-0 w-full">
+          <main className="w-full min-w-0 flex-1 p-3 sm:p-5">
         {/* Orders Tab */}
         <TabsContent value="orders">
-          {ordersLoading ? (
-            <div className="flex items-center justify-center h-64">
-              <div className="text-center">
-                <RefreshCw className="h-8 w-8 animate-spin mx-auto mb-2 text-orange-500" />
-                <p className="text-gray-600">Loading orders...</p>
+          {ordersLoading && orders.length === 0 ? (
+            <div className="flex h-64 items-center justify-center text-center">
+              <div>
+                <RefreshCw className="mx-auto mb-2 h-8 w-8 animate-spin text-green-700" />
+                <p>Loading orders…</p>
               </div>
-            </div>
-          ) : orders.length === 0 ? (
-            <div className="rounded-2xl border border-gray-200 bg-white shadow-sm p-10 sm:p-14 text-center">
-              <div className="mx-auto mb-5 h-24 w-24 rounded-2xl bg-green-50 border border-green-100 flex items-center justify-center">
-                <ClipboardList className="h-12 w-12 text-green-500" />
-              </div>
-              <h3 className="text-3xl font-bold text-gray-900 mb-2">No active orders</h3>
-              <p className="text-gray-500 mb-7">New orders from customers will appear here automatically.</p>
-              <Button
-                variant="outline"
-                className="border-green-300 text-green-700 hover:bg-green-50"
-                onClick={() => setActiveTab("history")}
-              >
-                <Clock className="h-4 w-4 mr-2" />
-                View Order History
-              </Button>
             </div>
           ) : (
-            <div className="relative">
-              {/* Bulk Update Button for Pending Orders */}
-              {orders.some(order => order.status.toLowerCase() === "pending") && (
-                <div className="flex items-center justify-center mb-3 sm:mb-4">
-                  <Button
-                    onClick={bulkUpdatePendingOrders}
-                    disabled={bulkUpdating}
-                    className="bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white shadow-lg hover:shadow-xl transition-all duration-300 transform hover:scale-105 active:scale-95 disabled:scale-100 disabled:opacity-50 flex items-center gap-2 px-4 py-2 text-sm sm:text-base"
-                  >
-                    {bulkUpdating ? (
-                      <>
-                        <RefreshCw className="h-4 w-4 animate-spin" />
-                        <span>Updating...</span>
-                      </>
-                    ) : (
-                      <>
-                        <CheckCircle className="h-5 w-5" aria-hidden="true" />
-                        <span>Accept all new orders ({orders.filter(o => o.status.toLowerCase() === "pending").length})</span>
-                      </>
-                    )}
-                  </Button>
-                </div>
-              )}
-              
-              {/* Success/Error Messages */}
-              {successMessage && (
-                <div className="mb-3 sm:mb-4 p-3 bg-green-50 border border-green-200 rounded-lg text-center">
-                  <p className="text-green-700 text-sm font-medium">{successMessage}</p>
-                </div>
-              )}
-              {error && (
-                <div className="mb-3 sm:mb-4 p-3 bg-red-50 border border-red-200 rounded-lg text-center">
-                  <p className="text-red-700 text-sm font-medium">{error}</p>
-                </div>
-              )}
-              
-              {/* Board title and filter */}
-              <div className="flex flex-wrap items-center gap-2 mb-5">
-                <h2 className="text-2xl font-extrabold text-gray-900 mr-2">Orders board</h2>
-                <span className="sr-only">Show</span>
+            <div className="flex flex-col gap-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <h1 className="text-[26px] font-extrabold leading-tight">Orders board</h1>
+                <span className="text-[15px] text-[#5B675F]">
+                  {orders.length} active · tap the big button to move an order to the next step
+                </span>
+                {waitingCount > 0 && (
+                  <button type="button" onClick={bulkUpdatePendingOrders} disabled={bulkUpdating} className={`${topButton} ml-auto`}>
+                    {bulkUpdating ? "Accepting…" : `Accept all new orders (${waitingCount})`}
+                  </button>
+                )}
+              </div>
+
+              {/* On a phone the columns are stacked, so let staff jump to one of them. */}
+              <div className="flex flex-wrap gap-2 md:hidden">
                 {BOARD_FILTERS.map((f) => (
                   <button
                     key={f.key}
                     type="button"
                     onClick={() => setOrderFilter(f.key)}
                     aria-pressed={orderFilter === f.key}
-                    className={`min-h-[44px] rounded-xl border px-4 text-sm font-semibold ${
-                      orderFilter === f.key ? "border-green-700 bg-green-700 text-white" : "border-gray-300 bg-white text-gray-800 hover:bg-gray-50"
-                    }`}
+                    className={`${topButton} ${orderFilter === f.key ? "!border-green-700 !bg-green-700 !text-white" : ""}`}
                   >
                     {f.label} ({boardCounts[f.key]})
                   </button>
                 ))}
-                {isPolling && (
-                  <span className="inline-flex items-center gap-1 text-sm text-gray-500">
-                    <RefreshCw className="h-4 w-4 animate-spin text-green-600" aria-hidden="true" />
-                    Updating…
-                  </span>
-                )}
               </div>
 
-              {/* Orders grouped by step: New, Preparing, Ready */}
-              {BOARD_SECTIONS.filter((section) => orderFilter === "all" || orderFilter === section.key).map((section) => {
-                const sectionOrders = visibleOrders.filter((o) => statusGroupOf(o.status) === section.key);
-                if (section.key === "other" && sectionOrders.length === 0) return null;
-                return (
-                  <section key={section.key} className="mb-8" aria-label={section.title}>
-                    <div className="flex flex-wrap items-center gap-3 mb-3">
-                      <span className={`h-3 w-3 rounded-full ${section.dot}`} aria-hidden="true" />
-                      <h3 className="text-xl font-extrabold text-gray-900">{section.title}</h3>
-                      <span className="rounded-full bg-white border border-gray-200 px-2.5 py-0.5 text-sm font-bold text-gray-800">{sectionOrders.length}</span>
-                      <span className="text-sm text-gray-500">{section.hint}</span>
-                    </div>
-                    {sectionOrders.length === 0 ? (
-                      <div className="rounded-xl border-2 border-dashed border-gray-200 bg-white/60 p-6 text-center text-gray-500">No orders here</div>
-                    ) : (
-                      <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-4 sm:gap-6">
-                        {sectionOrders.map((order, index) => renderOrderCard(order, index))}
+              <div className="grid items-start gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))]">
+                {BOARD_SECTIONS.map((section) => {
+                  const sectionOrders = visibleOrders.filter((o) => statusGroupOf(o.status) === section.key);
+                  if (section.key === "other" && sectionOrders.length === 0) return null;
+                  return (
+                    <section
+                      key={section.key}
+                      aria-label={section.title}
+                      className={`${orderFilter === "all" || orderFilter === section.key ? "flex" : "hidden md:flex"} min-w-0 flex-col gap-3 rounded-[14px] bg-[#EAEFE9] p-3`}
+                    >
+                      <div className="flex items-center gap-2.5 px-1 pt-1">
+                        <span className={`h-3 w-3 flex-shrink-0 rounded-full ${section.dot}`} aria-hidden="true" />
+                        <h2 className="text-lg font-extrabold">{section.title}</h2>
+                        <span className="rounded-full bg-white px-2.5 py-1 text-[13px] font-semibold">{sectionOrders.length}</span>
+                        <span className="ml-auto text-right text-[13px] text-[#4A5A50]">{section.hint}</span>
                       </div>
-                    )}
-                  </section>
-                );
-              })}
+                      {sectionOrders.length === 0 && (
+                        <div className="rounded-xl border-2 border-dashed border-[#C9D3CB] p-6 text-center text-sm text-[#5B675F]">No orders here</div>
+                      )}
+                      {sectionOrders.map((order) => renderOrderCard(order))}
+                    </section>
+                  );
+                })}
+              </div>
 
               <LoadMoreButton
                 onClick={() => setVisibleOrderCount((current) => current + ORDERS_VISIBLE_PAGE_SIZE)}
                 loading={false}
                 hasMore={visibleOrderCount < orders.length}
-                currentCount={Math.min(visibleOrders.length, orders.length)}
+                currentCount={visibleOrders.length}
                 totalCount={orders.length}
-                disabled={!!error}
               />
             </div>
           )}
@@ -2892,6 +2327,10 @@ ${receiverAddressSection}`;
 
         {/* App Config Tab (source availability + site config) */}
         <TabsContent value="config">
+          <section className="mb-5 max-w-xl rounded-[14px] border border-[#DDE4DE] bg-white p-4">
+            <h2 className="mb-2 text-lg font-extrabold">Alerts &amp; sound on this device</h2>
+            <AlertControls controls={notificationSystem} />
+          </section>
           <AppConfigManagement />
         </TabsContent>
 
@@ -2931,33 +2370,77 @@ ${receiverAddressSection}`;
           onOpenChat={(waId, customerName, orderId) => {
             setChatWidgetState({ open: true, waId, customerName, orderId });
           }}
+          onCopyAddress={copyDeliveryInfo}
           onUpdateOrder={updateOrderStatus}
           onOrderUpdated={handleOrderStatusUpdated}
           token={token}
         />
         
+        {alertsOpen && (
+          <AlertsPanel
+            alerts={alerts}
+            controls={notificationSystem}
+            onClose={() => setAlertsOpen(false)}
+            onOpen={openAlert}
+            onDismiss={dismissAlert}
+            onClearAll={() => {
+              setAlerts([]);
+              setRingingOrderIds([]);
+            }}
+          />
+        )}
+
+        {/* What just happened, with Undo after a status step */}
+        {(error || successMessage || undoStep) && (
+          <div role="status" className="fixed bottom-4 left-1/2 z-[55] flex w-[min(520px,calc(100%-24px))] -translate-x-1/2 items-center gap-3 rounded-xl bg-[#13201A] px-4 py-3 text-[15px] font-semibold text-white shadow-2xl">
+            <span className="flex-1">
+              {error || successMessage || `Order #${undoStep?.orderId} moved to ${undoStep?.label}`}
+            </span>
+            {!error && !successMessage && undoStep && (
+              <button type="button" className={topButton} onClick={() => void undoLastStep()}>Undo</button>
+            )}
+            <button
+              type="button"
+              className="min-h-[44px] px-2 underline"
+              onClick={() => { setError(null); setSuccessMessage(null); setUndoStep(null); }}
+            >
+              Close
+            </button>
+          </div>
+        )}
+
         {/* New-order alarm: keeps ringing until someone acknowledges it */}
         {ringingOrderIds.length > 0 && (
-          <div
-            role="alertdialog"
-            aria-label="New order"
-            className="fixed inset-x-0 top-0 z-[9999] flex justify-center p-3 sm:p-4 pointer-events-none"
-          >
-            <div className="pointer-events-auto w-full max-w-xl rounded-2xl border-4 border-orange-500 bg-white shadow-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center gap-3 sm:gap-4 animate-pulse">
-              <Bell className="h-8 w-8 text-orange-600 flex-shrink-0" aria-hidden="true" />
-              <div className="flex-1 text-center sm:text-left">
-                <div className="text-xl font-black text-orange-600">
-                  {ringingOrderIds.length === 1 ? "New order!" : `${ringingOrderIds.length} new orders!`}
-                </div>
-                <div className="text-sm text-gray-700 font-medium">
-                  Order {ringingOrderIds.map((id) => `#${id}`).join(", ")} — the sound repeats until you tap the button.
-                </div>
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-orange-700/35 p-5">
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-label="New order"
+              className="flex max-h-full w-full max-w-[400px] flex-col gap-2.5 overflow-y-auto rounded-[18px] border-4 border-orange-700 bg-white p-7 text-center"
+            >
+              <div className="text-3xl font-extrabold text-orange-700">
+                {ringingOrderIds.length === 1 ? "New order!" : `${ringingOrderIds.length} new orders!`}
               </div>
+              {ringingOrderIds.map((id) => {
+                const order = orders.find((o) => o.id === id);
+                return (
+                  <div key={id}>
+                    <div className="text-lg font-bold">#{id}{order ? ` · ${order.profile_name}` : ""}</div>
+                    {order && (
+                      <div className="text-[15px] text-[#4A5A50]">
+                        {cardItemsOf(order).map((item) => `${item.quantity}× ${item.name}`).join(", ")} · {isPickupOrder(order) ? "Pickup" : "Delivery"}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
               <button
+                type="button"
+                autoFocus
                 onClick={acknowledgeNewOrders}
-                className="w-full sm:w-auto min-h-[52px] px-6 rounded-xl bg-orange-600 hover:bg-orange-700 text-white text-lg font-bold shadow-lg"
+                className="mt-1 min-h-[60px] w-full rounded-xl bg-green-700 px-4 text-lg font-bold text-white hover:bg-green-800"
               >
-                Got it — show orders
+                {ringingOrderIds.length === 1 ? "Got it — show the order" : "Got it — show the orders"}
               </button>
             </div>
           </div>
@@ -2966,13 +2449,6 @@ ${receiverAddressSection}`;
         {/* Floating Chat Widget - rendered at page level */}
         {(() => {
           if (chatWidgetState && token) {
-            console.log("[page.tsx] Rendering ChatWidget", {
-              customerName: chatWidgetState.customerName,
-              phoneNumber: chatWidgetState.waId,
-              orderId: chatWidgetState.orderId,
-              token,
-              open: chatWidgetState.open
-            });
             return (
               <ChatWidget
                 customerName={chatWidgetState.customerName}

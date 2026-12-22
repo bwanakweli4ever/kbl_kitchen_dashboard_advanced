@@ -241,7 +241,7 @@ export function CustomersTableView({ token }: CustomersTableViewProps) {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-bold text-green-600">Customer Management</h2>
+          <h2 className="text-[26px] font-extrabold">Customers</h2>
           <p className="text-gray-600">
             {filteredAndSortedCustomers.length} of {customers.length} customers
           </p>

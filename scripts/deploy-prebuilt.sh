@@ -11,12 +11,16 @@
 #   cd /var/www/kbl_kitchen_dashboard_advanced && rm -rf .next && mv .next-prev .next && pm2 restart kblbites_kitchen
 set -euo pipefail
 
-KEY="${KBL_SSH_KEY:-$HOME/Desktop/CodeHub/aws_key.pem}"
-SERVER="${KBL_SERVER:-ubuntu@54.91.206.99}"
+# kitchen.kblbites.com moved to this server on 21 Dec 2026. The old AWS server (54.91.206.99) still
+# runs a copy, but deploying there does not change the live site.
+SERVER="${KBL_SERVER:-ubuntu@109.123.253.219}"
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=15)
+# Without KBL_SSH_KEY your normal SSH keys are used.
+[ -z "${KBL_SSH_KEY:-}" ] || SSH_OPTS+=(-i "$KBL_SSH_KEY")
 APP_DIR="/var/www/kbl_kitchen_dashboard_advanced"
 PM2_NAME="kblbites_kitchen"
 
-on_server() { ssh -i "$KEY" -o BatchMode=yes -o ConnectTimeout=15 "$SERVER" "$@"; }
+on_server() { ssh "${SSH_OPTS[@]}" "$SERVER" "$@"; }
 
 cd "$(dirname "$0")/.."
 BRANCH="$(git branch --show-current)"
@@ -43,20 +47,26 @@ env $PUBLIC_ENV NODE_ENV=production ./node_modules/.bin/next build
 TARBALL="$(mktemp -t kitchen-next).tgz"
 COPYFILE_DISABLE=1 tar --no-xattrs --exclude='.next/cache' -czf "$TARBALL" .next
 echo "Uploading $(du -h "$TARBALL" | cut -f1)…"
-scp -q -i "$KEY" "$TARBALL" "$SERVER:/tmp/kitchen-next.tgz"
+scp -q "${SSH_OPTS[@]}" "$TARBALL" "$SERVER:/tmp/kitchen-next.tgz"
 rm -f "$TARBALL"
 
 # 4. Swap folders and restart. Source files are moved to the same commit so the server stays readable.
 on_server "set -e
 cd $APP_DIR
-git fetch -q origin '$BRANCH'
-git checkout -q -B '$BRANCH' 'origin/$BRANCH'
+# Only keeps the source files readable; the uploaded build is what runs.
+(git fetch -q origin '$BRANCH' && git checkout -q -B '$BRANCH' 'origin/$BRANCH') || echo 'Note: source files on the server were not updated.'
 rm -rf .next-new && mkdir .next-new && tar -xzf /tmp/kitchen-next.tgz -C .next-new --strip-components=1
 rm -f /tmp/kitchen-next.tgz
 [ -d .next/cache ] && mv .next/cache .next-new/cache || true
 rm -rf .next-prev && mv .next .next-prev && mv .next-new .next
 pm2 restart $PM2_NAME --update-env >/dev/null
-echo \"Deployed \$(git log --oneline -1)\""
+echo 'Deployed $BRANCH @ $COMMIT'"
 
 sleep 4
-curl -s -o /dev/null -w "kitchen.kblbites.com -> HTTP %{http_code}\n" -m 20 https://kitchen.kblbites.com/
+# Make sure the public site really serves this build (a wrong server would look fine otherwise).
+CHUNK="$(ls .next/static/chunks/app/page-*.js | head -1 | xargs basename)"
+if curl -s -m 20 https://kitchen.kblbites.com/ | grep -q "$CHUNK"; then
+  echo "Live: https://kitchen.kblbites.com serves this build."
+else
+  echo "WARNING: https://kitchen.kblbites.com does not serve this build ($CHUNK)."; exit 1
+fi

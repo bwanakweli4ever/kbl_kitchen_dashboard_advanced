@@ -80,6 +80,8 @@ export function useRealTimeOrders({
   const [loading, setLoading] = useState(true)
   const [lastFetch, setLastFetch] = useState<Date | null>(null)
   const [isPolling, setIsPolling] = useState(false)
+  // Why the board may be out of date, so staff are told instead of seeing a silent, empty board.
+  const [problem, setProblem] = useState<"signin" | "offline" | null>(null)
 
   // Refs for tracking order changes
   const lastOrderIdsRef = useRef<Set<number>>(new Set())
@@ -172,6 +174,7 @@ export function useRealTimeOrders({
       })()
 
       if (response.ok) {
+        setProblem(null)
         const data = await response.json()
 
         // Handle the correct API response format
@@ -268,13 +271,20 @@ export function useRealTimeOrders({
           setOrdersOptimized(activeOrders)
           setLastFetch(new Date())
         } else {
+          // A genuinely empty board. Remember it as loaded, so the next order rings.
+          hasLoadedOrdersRef.current = true
+          lastOrderIdsRef.current = new Set()
+          previousOrdersRef.current = []
           setOrdersOptimized([])
+          setLastFetch(new Date())
         }
       } else {
+        // Keep showing the last known orders; an error must never look like an empty board.
         console.error("Failed to fetch orders:", response.status, response.statusText)
-        setOrdersOptimized([])
+        setProblem(response.status === 401 || response.status === 403 ? "signin" : "offline")
       }
     } catch (err) {
+      setProblem("offline")
       const now = Date.now()
       const errName = (err as { name?: string })?.name
       // Network fetch failures can happen during transient backend reconnects.
@@ -405,6 +415,7 @@ export function useRealTimeOrders({
     loading,
     lastFetch,
     isPolling,
+    problem,
     refreshOrders,
   }
 }

@@ -34,6 +34,8 @@ import {
 import { config } from "@/lib/config"
 import { ChatWidget } from "./chat-widget"
 import { type Order } from "../hooks/use-real-time-orders"
+import { DeliveryMap, parseCoordinates } from "./delivery-map"
+import { hasDeliveryLocation } from "./order-card"
 
 // Helper function to get stored token
 function getStoredToken(): string | null {
@@ -146,6 +148,7 @@ interface OrderDetailModalProps {
   onOpenChat?: (waId: string, customerName: string, orderId?: number) => void
   onUpdateOrder?: (orderId: number, status: string, riderName?: string, riderPhone?: string, deliveryComment?: string) => Promise<void>
   onOrderUpdated?: (forceRefresh?: boolean) => void
+  onCopyAddress?: (order: Order) => void
   token?: string | null
 }
 
@@ -162,6 +165,7 @@ export function OrderDetailModal({
   onOpenChat,
   onUpdateOrder,
   onOrderUpdated,
+  onCopyAddress,
   token,
 }: OrderDetailModalProps) {
   const [ingredientsMap, setIngredientsMap] = useState<Record<string, string>>({})
@@ -636,10 +640,10 @@ export function OrderDetailModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[95vw] sm:max-w-3xl md:max-w-4xl lg:max-w-5xl max-h-[95vh] overflow-y-auto p-3 sm:p-6">
+      <DialogContent className="left-auto right-0 top-0 block h-dvh max-h-dvh w-full max-w-full translate-x-0 translate-y-0 overflow-y-auto p-3 pt-12 sm:max-w-[640px] sm:rounded-none sm:p-6 sm:pt-12 data-[state=closed]:!slide-out-to-right data-[state=open]:!slide-in-from-right">
         <DialogHeader className="relative">
           <DialogTitle className="text-xl sm:text-2xl md:text-3xl font-bold mb-4 pr-32 sm:pr-0">
-            Order #{order.id} - Kitchen View
+            Order #{order.id}
           </DialogTitle>
           {/* Chat button - positioned absolutely to always be visible */}
           <Button
@@ -659,6 +663,13 @@ export function OrderDetailModal({
         </DialogHeader>
 
         <div className="space-y-6">
+          <div className="text-[15px]">
+            <b>{order.profile_name || "Unknown"}</b>{" "}
+            <span className="text-gray-600">· {order.wa_id} · {order.customer_total_orders || 0} orders</span>
+            <div className="mt-1 text-gray-600">Ordered {new Date(order.created_at).toLocaleString()}</div>
+            <div className="mt-1 text-xl font-extrabold text-green-700">{formatCurrency(calculateOrderTotal(order))}</div>
+          </div>
+
           {/* Drive & Pick / Coffee order: Pickup type + PAID / CUSTOMER HERE */}
           {(order.pickup_type || order.customer_here_at) && (
             <div className="bg-amber-50 rounded-lg p-4 border-2 border-amber-300 flex flex-wrap items-center gap-3">
@@ -793,7 +804,7 @@ export function OrderDetailModal({
                     </div>
                     
                     {itemIngredients.length > 0 ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4 md:gap-5">
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                         {itemIngredients.map((ing: string, ingIdx: number) => {
                           const ingredientName = ing.replace(/-/g, ' ').trim()
                           const style = getIngredientStyle(ingredientName)
@@ -801,10 +812,10 @@ export function OrderDetailModal({
                           return (
                             <div
                               key={ingIdx}
-                              className={`${style.bgColor} ${style.textColor} rounded-xl sm:rounded-2xl shadow-lg sm:shadow-2xl ${style.shadow} hover:shadow-3xl hover:scale-105 transition-all duration-300 flex items-center justify-center min-h-[100px] sm:min-h-[120px] md:min-h-[140px] p-3 sm:p-4 md:p-6 border-2 border-black/10 overflow-hidden`}
+                              className={`${style.bgColor} ${style.textColor} rounded-xl sm:rounded-2xl shadow-lg sm:shadow-2xl ${style.shadow} hover:shadow-3xl hover:scale-105 transition-all duration-300 flex items-center justify-center min-h-[72px] p-2 border-2 border-black/10 overflow-hidden`}
                             >
                               <div className="text-center w-full px-2">
-                                <div className={`text-base sm:text-lg md:text-xl lg:text-2xl font-extrabold capitalize whitespace-nowrap overflow-hidden text-ellipsis`}
+                                <div className={`break-words text-lg font-extrabold capitalize leading-tight`}
                                   style={{
                                     textShadow: style.textColor === 'text-white' 
                                       ? '2px 2px 4px rgba(0,0,0,0.5), 0 0 8px rgba(0,0,0,0.3)' 
@@ -869,6 +880,28 @@ export function OrderDetailModal({
               </div>
             </div>
           )}
+
+          {/* Delivery location */}
+          {!order.pickup_type && hasDeliveryLocation(order) && (() => {
+            const parsed = parseCoordinates(order.delivery_info || "")
+            const latitude = order.delivery_latitude ?? parsed.latitude
+            const longitude = order.delivery_longitude ?? parsed.longitude
+            const address = order.delivery_address || parsed.address || order.delivery_info
+            return (
+              <div className="space-y-3 rounded-lg border-2 border-blue-200 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xl font-bold">Delivery location</h3>
+                  <Button type="button" variant="outline" className="min-h-[44px]" onClick={() => onCopyAddress?.(order)}>
+                    Copy address
+                  </Button>
+                </div>
+                <div className="break-words text-[15px]">{address}</div>
+                {latitude != null && longitude != null && !isNaN(latitude) && !isNaN(longitude) && (
+                  <DeliveryMap id={order.id} latitude={latitude} longitude={longitude} address={address} height="260px" zoom={15} />
+                )}
+              </div>
+            )
+          })()}
 
           {/* Preset Info */}
           {order.preset_name && (

@@ -19,6 +19,8 @@ function fallbackEventStream(eventName: string, message: string) {
     headers: {
       "Content-Type": "text/event-stream",
       "Cache-Control": "no-cache, no-transform",
+        // Tell nginx to pass each event on immediately instead of collecting them.
+        "X-Accel-Buffering": "no",
       Connection: "keep-alive",
     },
   })
@@ -58,6 +60,8 @@ export async function GET(request: NextRequest) {
       headers: {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache, no-transform",
+        // Tell nginx to pass each event on immediately instead of collecting them.
+        "X-Accel-Buffering": "no",
         Connection: "keep-alive",
       },
     })

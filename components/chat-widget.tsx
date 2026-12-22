@@ -1,6 +1,5 @@
 "use client"
 import { recordKitchenSent } from "@/lib/sent-messages"
-import { isLiveEventsHealthy } from "@/hooks/use-live-events"
 
 import type React from "react"
 
@@ -412,14 +411,8 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
     void fetchMessagesRef.current()
     const onMessageChanged = () => void fetchMessagesRef.current()
     window.addEventListener(MESSAGE_CHANGED_EVENT, onMessageChanged)
-    // Safety net only: live events already reload the chat the moment a message arrives.
-    let lastFetchAt = Date.now()
-    const interval = setInterval(() => {
-      const wanted = isLiveEventsHealthy() ? 15000 : 5000
-      if (Date.now() - lastFetchAt + 500 < wanted) return
-      lastFetchAt = Date.now()
-      void fetchMessagesRef.current()
-    }, 2500)
+    // Live events only cover WhatsApp messages; messages from the mobile app need this check.
+    const interval = setInterval(() => void fetchMessagesRef.current(), 5000)
 
     return () => {
       window.removeEventListener(MESSAGE_CHANGED_EVENT, onMessageChanged)

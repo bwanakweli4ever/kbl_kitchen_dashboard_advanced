@@ -85,7 +85,7 @@ export function OrdersChart({ token }: OrdersChartProps) {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-bold text-green-600">Daily Analytics</h2>
+          <h2 className="text-[26px] font-extrabold">Sales reports</h2>
           <p className="text-gray-600">Last 7 days performance</p>
         </div>
         <Button onClick={fetchStats} variant="outline" className="flex items-center gap-2 bg-transparent">

@@ -427,7 +427,7 @@ export function CombosManagement({ token }: CombosManagementProps) {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-bold text-gray-900">Combo Packages</h2>
+          <h2 className="text-[26px] font-extrabold">Combo deals</h2>
           <p className="text-sm text-gray-500 mt-1">
             Bundle presets + add-ons into dynamic meal deals (e.g. Taco + Drink + Chips)
           </p>

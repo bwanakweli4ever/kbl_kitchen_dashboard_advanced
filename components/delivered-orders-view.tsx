@@ -310,7 +310,7 @@ ${receiverAddressSection}`;
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-2xl font-bold text-green-600">📦 Delivered Orders</h2>
+          <h2 className="text-[26px] font-extrabold">Delivery history</h2>
           <p className="text-gray-600">{orders.length} completed deliveries</p>
         </div>
         <Button onClick={fetchDeliveredOrders} variant="outline" className="flex items-center gap-2 bg-transparent">

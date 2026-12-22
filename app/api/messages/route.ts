@@ -2,9 +2,17 @@ import { type NextRequest, NextResponse } from "next/server"
 import { config } from "@/lib/config"
 
 const API_BASE_URL = process.env.WHATSAPP_API_URL || config.api.baseUrl
-const MESSAGE_CACHE_TTL_MS = 2 * 60 * 1000
+// Just long enough to share one answer between requests made at the same moment. This was two
+// minutes, which delayed alerts and made open chats show old messages after a live event.
+const MESSAGE_CACHE_TTL_MS = 2000
+const MESSAGE_CACHE_MAX_ENTRIES = 200
 const MESSAGE_NAME_RESOLUTION_VERSION = "v2"
 const messageResponseCache = new Map<string, { data: any; at: number }>()
+
+function rememberResponse(key: string, data: any) {
+  if (messageResponseCache.size >= MESSAGE_CACHE_MAX_ENTRIES) messageResponseCache.clear()
+  messageResponseCache.set(key, { data, at: Date.now() })
+}
 
 function isSupportAlias(value: string | null | undefined) {
   const normalized = (value || "").trim().toLowerCase()
@@ -27,8 +35,34 @@ function resolveCustomerName(profileName: string | null | undefined, userName: s
   return fallbackCustomerName(waId)
 }
 
-function buildMessageCacheKey(limit: string, offset: string, wa_id: string | null, order_id: string | null, message_type: string | null, is_order: string | null) {
-  return [MESSAGE_NAME_RESOLUTION_VERSION, limit, offset, wa_id || '', order_id || '', message_type || '', is_order || ''].join('|')
+// The WhatsApp log labels every row "inbound", even the kitchen's own replies; those are the ones
+// stored as message_type "sent". Without this, replies show up as if the customer had sent them.
+function withDirection(m: any) {
+  if (!m) return m
+  const type = String(m.message_type || "").toLowerCase()
+  if (type === "sent" || type === "outbound") return { ...m, direction: "outbound" }
+  return { ...m, direction: m.direction || "inbound" }
+}
+
+async function fetchRecentWhatsapp(token: string, limit: string): Promise<any[] | null> {
+  try {
+    const response = await fetch(`${API_BASE_URL}/messages/?limit=${encodeURIComponent(limit)}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(config.api.timeout),
+    })
+    if (!response.ok) return null
+    const data = await response.json()
+    if (!Array.isArray(data?.messages)) return null
+    return data.messages.map((m: any) => ({ ...withDirection(m), channel: "whatsapp" }))
+  } catch {
+    return null
+  }
+}
+
+// The key includes the caller's token, so a cached answer is never given to someone else.
+function buildMessageCacheKey(token: string, limit: string, offset: string, wa_id: string | null, order_id: string | null, message_type: string | null, is_order: string | null) {
+  return [MESSAGE_NAME_RESOLUTION_VERSION, token, limit, offset, wa_id || '', order_id || '', message_type || '', is_order || ''].join('|')
 }
 
 export async function GET(request: NextRequest) {
@@ -50,7 +84,9 @@ export async function GET(request: NextRequest) {
     const message_type = url.searchParams.get("message_type")
     const is_order = url.searchParams.get("is_order")
     const summaryOnly = !wa_id && !order_id && !message_type && !is_order
-    cacheKey = buildMessageCacheKey(limit, offset, wa_id, order_id, message_type, is_order)
+    // Used by the alert watcher: also return the newest WhatsApp messages.
+    const includeWhatsapp = url.searchParams.get("whatsapp") === "1"
+    cacheKey = buildMessageCacheKey(token, limit, offset, wa_id, order_id, message_type, is_order) + (includeWhatsapp ? "|wa" : "")
 
     const cachedResponse = messageResponseCache.get(cacheKey)
     if (cachedResponse && Date.now() - cachedResponse.at <= MESSAGE_CACHE_TTL_MS) {
@@ -146,8 +182,11 @@ export async function GET(request: NextRequest) {
         // For summary view, always return from conversation endpoint (success or empty).
         // Never fall through to the legacy /messages/ endpoint — it is a per-message
         // endpoint that is slow and unrelated to conversation summaries.
+        const whatsappMessages = includeWhatsapp ? await fetchRecentWhatsapp(token, limit) : null
         const summaryData = {
-          messages: appChatMessages,
+          messages: [...appChatMessages, ...(whatsappMessages || [])],
+          app_ok: summaryConversationFetchSucceeded,
+          whatsapp_ok: whatsappMessages !== null,
           count: appChatMessages.length,
           total_count: appChatMessages.length,
           limit: Number(limit),
@@ -155,9 +194,9 @@ export async function GET(request: NextRequest) {
           has_more: false,
           source: "conversation_summary",
         }
-        if (summaryConversationFetchSucceeded) {
+        if (summaryConversationFetchSucceeded && (!includeWhatsapp || whatsappMessages)) {
           // Cache successful responses
-          messageResponseCache.set(cacheKey, { data: summaryData, at: Date.now() })
+          rememberResponse(cacheKey, summaryData)
         }
         return NextResponse.json(summaryData)
       }
@@ -196,13 +235,7 @@ export async function GET(request: NextRequest) {
         console.log("⚠️ Messages response is not JSON, using empty array")
         data = { messages: [], count: 0 }
       }
-      // The WhatsApp log has no direction field: a kitchen reply is stored as message_type "sent".
-      // Without this, replies show up as if the customer had sent them.
-      const legacyMessages = (Array.isArray(data.messages) ? data.messages : []).map((m: any) => {
-        if (!m || m.direction) return m
-        const type = String(m.message_type || "").toLowerCase()
-        return { ...m, direction: type === "sent" || type === "outbound" ? "outbound" : "inbound" }
-      })
+      const legacyMessages = (Array.isArray(data.messages) ? data.messages : []).map(withDirection)
       const strictLegacyMessages = wa_id
         ? legacyMessages.filter((m: any) => normalizeWaId(m?.wa_id) === requestedWaIdNormalized)
         : legacyMessages
@@ -220,6 +253,7 @@ export async function GET(request: NextRequest) {
           const body = String(m.body || "").trim()
           const at = new Date(m.created_at).getTime()
           const isDuplicate = kept.some((k) =>
+            normalizeWaId(k.wa_id) === normalizeWaId(m.wa_id) &&
             k.direction === m.direction &&
             String(k.body || "").trim() === body &&
             (k.id === m.id || Math.abs(new Date(k.created_at).getTime() - at) <= DUPLICATE_WINDOW_MS)
@@ -264,7 +298,7 @@ export async function GET(request: NextRequest) {
         }
       }
 
-      messageResponseCache.set(cacheKey, { data: responseData, at: Date.now() })
+      rememberResponse(cacheKey, responseData)
       return NextResponse.json(responseData)
     } else {
       if (appChatMessages.length > 0) {
@@ -277,7 +311,7 @@ export async function GET(request: NextRequest) {
           has_more: false,
           source: "app_chat_fallback",
         }
-        messageResponseCache.set(cacheKey, { data: fallbackData, at: Date.now() })
+        rememberResponse(cacheKey, fallbackData)
         return NextResponse.json(fallbackData)
       }
       const cached = messageResponseCache.get(cacheKey)

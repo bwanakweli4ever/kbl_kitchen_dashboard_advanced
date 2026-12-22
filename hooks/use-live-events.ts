@@ -17,6 +17,7 @@ function parseSseChunk(
   chunk: string,
   onOrderChanged?: () => void,
   onMessageChanged?: () => void,
+  onAlive?: () => void,
 ): void {
   const blocks = chunk.split("\n\n")
   for (const block of blocks) {
@@ -30,6 +31,9 @@ function parseSseChunk(
         eventName = line.slice(6).trim()
       }
     }
+
+    // Only these come from the backend itself; the proxy's "stream_retry" does not count.
+    if (["connected", "heartbeat", "order_changed", "message_changed"].includes(eventName)) onAlive?.()
 
     if (eventName === "order_changed") {
       onOrderChanged?.()
@@ -71,6 +75,9 @@ export function useLiveEvents({ token, isActive, onOrderChanged, onMessageChange
     const MIN_RECONNECT_MS = 2000
     const MAX_RECONNECT_MS = 30000
     const STABLE_CONNECTION_MS = 15000
+    // The backend sends a heartbeat every 30 s. Longer silence means the connection is dead even
+    // though the browser still shows it as open, so drop it and reconnect.
+    const SILENCE_LIMIT_MS = 75000
 
     const clearReconnect = () => {
       if (reconnectTimerRef.current) {
@@ -92,7 +99,22 @@ export function useLiveEvents({ token, isActive, onOrderChanged, onMessageChange
     const connect = async () => {
       if (!token || !isActive || stoppedRef.current) return
 
-      abortController = new AbortController()
+      const controller = new AbortController()
+      abortController = controller
+      let lastAliveAt = Date.now()
+      const watchdog = setInterval(() => {
+        if (Date.now() - lastAliveAt > SILENCE_LIMIT_MS) controller.abort()
+      }, 10000)
+      let wasConnected = false
+      const onAlive = () => {
+        lastAliveAt = Date.now()
+        if (wasConnected) return
+        wasConnected = true
+        setIsConnected(true)
+        // Catch up on anything that changed while the stream was down.
+        onOrderChangedRef.current?.()
+        onMessageChangedRef.current?.()
+      }
 
       try {
         const response = await fetch("/api/events", {
@@ -102,7 +124,7 @@ export function useLiveEvents({ token, isActive, onOrderChanged, onMessageChange
             Authorization: `Bearer ${token}`,
             "Content-Type": "application/json",
           },
-          signal: abortController.signal,
+          signal: controller.signal,
         })
 
         if (!response.ok || !response.body) {
@@ -111,7 +133,6 @@ export function useLiveEvents({ token, isActive, onOrderChanged, onMessageChange
           return
         }
 
-        setIsConnected(true)
         const connectedAt = Date.now()
 
         const reader = response.body.getReader()
@@ -127,7 +148,7 @@ export function useLiveEvents({ token, isActive, onOrderChanged, onMessageChange
           buffer = parts.pop() || ""
 
           for (const part of parts) {
-            parseSseChunk(part + "\n\n", onOrderChangedRef.current, onMessageChangedRef.current)
+            parseSseChunk(part + "\n\n", onOrderChangedRef.current, onMessageChangedRef.current, onAlive)
           }
         }
 
@@ -145,6 +166,8 @@ export function useLiveEvents({ token, isActive, onOrderChanged, onMessageChange
         if (!stoppedRef.current) {
           scheduleReconnect()
         }
+      } finally {
+        clearInterval(watchdog)
       }
     }
 
