@@ -1,43 +1,40 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useEffect } from "react";
 import { getFcmTokenAndRegister } from "@/lib/firebase";
 
 /**
- * Register FCM token with backend for kitchen web push.
- * Call once when dashboard is active (e.g. in layout or main page).
+ * Register this browser for kitchen web push (new order alerts).
+ * Those alerts carry customer names, so the backend only accepts signed-in staff: nothing happens
+ * until there is a staff token, and every new sign-in registers again.
  */
-export function useFcm() {
-  const [token, setToken] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const register = useCallback(async () => {
-    try {
-      const fcmToken = await getFcmTokenAndRegister();
-      if (!fcmToken) {
-        setError("FCM not supported or permission denied");
-        return;
-      }
-      setToken(fcmToken);
-      setError(null);
-      await fetch("/api/device-tokens", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fcm_token: fcmToken,
-          device_type: "web",
-        }),
-      });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "FCM registration failed");
-    }
-  }, []);
-
+export function useFcm(staffToken: string | null) {
   useEffect(() => {
-    if (typeof window === "undefined" || !("Notification" in window)) return;
-    if (Notification.permission === "denied") return;
-    register();
-  }, [register]);
+    if (!staffToken) return;
+    if (!("Notification" in window) || Notification.permission === "denied") return;
 
-  return { token, error, register };
+    let cancelled = false;
+    const register = async () => {
+      try {
+        const fcmToken = await getFcmTokenAndRegister();
+        // Signed out while the permission prompt was open: don't register.
+        if (!fcmToken || cancelled) return;
+        const response = await fetch("/api/device-tokens", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${staffToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ fcm_token: fcmToken, device_type: "web" }),
+        });
+        if (!response.ok) console.warn("Kitchen push registration refused:", response.status);
+      } catch (e) {
+        console.warn("Kitchen push registration failed:", e);
+      }
+    };
+    register();
+    return () => {
+      cancelled = true;
+    };
+  }, [staffToken]);
 }

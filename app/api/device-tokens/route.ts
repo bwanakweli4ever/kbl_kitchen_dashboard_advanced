@@ -3,6 +3,12 @@ import { config } from "@/lib/config"
 
 export async function POST(request: NextRequest) {
   try {
+    // The backend only registers kitchen browsers for signed-in staff.
+    const authorization = request.headers.get("authorization")
+    if (!authorization) {
+      return NextResponse.json({ error: "Authorization header required" }, { status: 401 })
+    }
+
     const body = await request.json()
 
     const controller = new AbortController()
@@ -12,7 +18,7 @@ export async function POST(request: NextRequest) {
     try {
       const response = await fetch(`${config.api.baseUrl}/api/device-tokens`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { Authorization: authorization, "Content-Type": "application/json" },
         body: JSON.stringify(body),
         signal: controller.signal,
       })

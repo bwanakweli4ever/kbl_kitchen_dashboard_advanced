@@ -59,6 +59,7 @@ import { AddonsManagement } from "../components/addons-management";
 import { DrinksManagement } from "../components/drinks-management";
 import { CombosManagement } from "../components/combos-management";
 import { useNotifications } from "../hooks/use-notifications";
+import { useFcm } from "../hooks/use-fcm";
 import { useRealTimeOrders, type Order } from "../hooks/use-real-time-orders";
 import { useMessageWatcher, type IncomingMessage } from "../hooks/use-message-watcher";
 import { AlertsPanel, AlertControls, type KitchenAlert } from "../components/alerts-panel";
@@ -285,6 +286,9 @@ export default function KitchenDashboard() {
       }
     }
   }, [orders, selectedOrderForModal])
+
+  // Background push for new orders, only while staff are signed in
+  useFcm(isAuthenticated ? token : null);
 
   // Check for saved token on mount - extended session
   useEffect(() => {
