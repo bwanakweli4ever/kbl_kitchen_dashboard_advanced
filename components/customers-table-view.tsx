@@ -56,7 +56,8 @@ export function CustomersTableView({ token }: CustomersTableViewProps) {
       setLoading(true)
       if (!token) return
 
-      const response = await fetch("/api/customers?limit=200", {
+      // Everyone, so that search, filters and the export include older customers
+      const response = await fetch("/api/customers?limit=10000", {
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
