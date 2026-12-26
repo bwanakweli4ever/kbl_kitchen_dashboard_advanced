@@ -47,6 +47,7 @@ import {
   ShieldCheck,
   Lock,
   Megaphone,
+  Coffee,
   PartyPopper,
   UserCog,
   Star,
@@ -68,6 +69,7 @@ import { useFcm } from "../hooks/use-fcm";
 import { useRealTimeOrders, type Order } from "../hooks/use-real-time-orders";
 import { ArrivalAlert } from "../components/arrival-alert";
 import { SendNotification } from "../components/send-notification";
+import { CoffeeManagement } from "../components/coffee-management";
 import { StaffAccounts } from "../components/staff-accounts";
 import { AppSignups } from "../components/app-signups";
 import { SignupCelebration } from "../components/signup-celebration";
@@ -1916,7 +1918,7 @@ ${receiverAddressSection}`;
 
   // ---- Side menu: every screen, grouped and labelled ----
   const OWNER_ONLY_PAGES = new Set([
-    "announce", "feedback", "signups", "analytics", "products", "addons", "drinks", "combos", "config", "accounts",
+    "announce", "feedback", "signups", "analytics", "products", "addons", "drinks", "coffee", "combos", "config", "accounts",
   ]);
   const NAV_GROUPS = [
     {
@@ -1944,6 +1946,7 @@ ${receiverAddressSection}`;
         { value: "products", label: "Menu items", icon: Utensils, badge: 0 },
         { value: "addons", label: "Add-ons & extras", icon: PlusCircle, badge: 0 },
         { value: "drinks", label: "Drinks", icon: CupSoda, badge: 0 },
+        { value: "coffee", label: "Coffee", icon: Coffee, badge: 0 },
         { value: "combos", label: "Combo deals", icon: Package, badge: 0 },
       ],
     },
@@ -2505,6 +2508,10 @@ ${receiverAddressSection}`;
         {/* Drinks Tab */}
         <TabsContent value="drinks">
           <DrinksManagement token={token} />
+        </TabsContent>
+
+        <TabsContent value="coffee">
+          <CoffeeManagement />
         </TabsContent>
 
         <TabsContent value="announce">

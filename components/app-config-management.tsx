@@ -1,6 +1,5 @@
 "use client";
 
-import { useState, useEffect } from "react";
 import {
   Card,
   CardContent,
@@ -13,124 +12,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import { useToast } from "@/hooks/use-toast";
+import { useAppConfig } from "@/hooks/use-app-config";
 import { Settings, Save, Loader2 } from "lucide-react";
-import { CoffeeImageField } from "./coffee-image-field";
-import { AppSlidesEditor, appSlidesProblem, type AppSlide } from "./app-slides-editor";
-import { CoffeeMenuEditor, coffeeMenuProblem, type CoffeeMenuItem } from "./coffee-menu-editor";
-
-interface AppConfig {
-  orders_enabled: boolean;
-  website_orders_enabled?: boolean;
-  mobile_orders_enabled?: boolean;
-  coffee_orders_enabled?: boolean;
-  coffee_closed_message?: string;
-  coffee_bags_enabled?: boolean;
-  coffee_show_first?: "bags" | "drinks";
-  coffee_menu?: CoffeeMenuItem[];
-  app_slides?: AppSlide[];
-  coffee_cup_image?: string;
-  maintenance_message: string;
-  special_announcement_enabled: boolean;
-  special_announcement: string;
-  promo: {
-    enabled: boolean;
-    discount: number;
-    excluded_products: string;
-    start_hour: number;
-    end_hour: number;
-    day: number;
-  };
-}
+import { AppSlidesEditor, appSlidesProblem } from "./app-slides-editor";
 
 export function AppConfigManagement() {
-  const [config, setConfig] = useState<AppConfig | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const { toast } = useToast();
-
-  useEffect(() => {
-    loadConfig();
-  }, []);
-
-  const loadConfig = async () => {
-    try {
-      setLoading(true);
-      const token = localStorage.getItem("kitchen_token");
-      const response = await fetch("/api/config/app", {
-        headers: token ? {
-          Authorization: `Bearer ${token}`,
-        } : {},
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setConfig({
-          ...data,
-          website_orders_enabled: data.website_orders_enabled ?? data.orders_enabled ?? true,
-          mobile_orders_enabled: data.mobile_orders_enabled ?? data.orders_enabled ?? true,
-        });
-      } else {
-        throw new Error("Failed to load config");
-      }
-    } catch (error) {
-      toast({
-        title: "Error",
-        description: "Failed to load app configuration",
-        variant: "destructive",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const saveConfig = async () => {
-    if (!config) return;
-
-    const problem = coffeeMenuProblem(config.coffee_menu) ?? appSlidesProblem(config.app_slides);
-    if (problem) {
-      toast({ title: "Not saved", description: problem, variant: "destructive" });
-      return;
-    }
-
-    try {
-      setSaving(true);
-      const token = localStorage.getItem("kitchen_token");
-      if (!token) {
-        toast({
-          title: "Error",
-          description: "Authentication required",
-          variant: "destructive",
-        });
-        return;
-      }
-      const response = await fetch("/api/config/app", {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify(config),
-      });
-
-      if (response.ok) {
-        toast({
-          title: "Success",
-          description: "App configuration updated successfully",
-        });
-      } else {
-        const error = await response.json();
-        throw new Error(error.detail || "Failed to update config");
-      }
-    } catch (error: any) {
-      toast({
-        title: "Error",
-        description: error.message || "Failed to update app configuration",
-        variant: "destructive",
-      });
-    } finally {
-      setSaving(false);
-    }
-  };
+  const { config, setConfig, loading, saving, saveConfig } = useAppConfig("shop");
 
   if (loading) {
     return (
@@ -221,118 +108,6 @@ export function AppConfigManagement() {
                 setConfig({ ...config, orders_enabled: checked })
               }
             />
-          </div>
-
-          {/* Coffee in the app: always visible, orders only when on */}
-          <div className="space-y-4 border-t pt-4">
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <Label htmlFor="coffee-orders">Coffee drinks enabled</Label>
-                <p className="text-sm text-muted-foreground">
-                  {config.coffee_orders_enabled === undefined
-                    ? "Not available yet: the server needs an update first."
-                    : "Allow orders of coffee and tea from the mobile app. When off, customers still see the drinks with the message below, but cannot order them."}
-                </p>
-              </div>
-              <Switch
-                id="coffee-orders"
-                checked={config.coffee_orders_enabled ?? false}
-                disabled={config.coffee_orders_enabled === undefined}
-                onCheckedChange={(checked) =>
-                  setConfig({ ...config, coffee_orders_enabled: checked })
-                }
-              />
-            </div>
-            {config.coffee_orders_enabled === false && (
-              <div className="space-y-2">
-                <Label htmlFor="coffee-message">Message while drinks are off</Label>
-                <Textarea
-                  id="coffee-message"
-                  value={config.coffee_closed_message ?? ""}
-                  onChange={(e) =>
-                    setConfig({ ...config, coffee_closed_message: e.target.value })
-                  }
-                  placeholder="Our baristas are getting ready. Coffee orders open soon!"
-                  rows={2}
-                />
-              </div>
-            )}
-            {config.coffee_bags_enabled !== undefined && (
-              <div className="flex items-center justify-between">
-                <div className="space-y-0.5">
-                  <Label htmlFor="coffee-bags">Bags of coffee enabled</Label>
-                  <p className="text-sm text-muted-foreground">
-                    Let customers order a bag in the app and pass by to collect it, also while drinks are off.
-                  </p>
-                </div>
-                <Switch
-                  id="coffee-bags"
-                  checked={config.coffee_bags_enabled}
-                  onCheckedChange={(checked) =>
-                    setConfig({ ...config, coffee_bags_enabled: checked })
-                  }
-                />
-              </div>
-            )}
-            {config.coffee_show_first && (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <Label id="coffee-first-label">Show first on the coffee page</Label>
-                  <p className="text-sm text-muted-foreground">What customers see at the top in the app.</p>
-                </div>
-                <div role="group" aria-labelledby="coffee-first-label" className="flex gap-2">
-                  {(["bags", "drinks"] as const).map((choice) => (
-                    <Button
-                      key={choice}
-                      type="button"
-                      variant={config.coffee_show_first === choice ? "default" : "outline"}
-                      aria-pressed={config.coffee_show_first === choice}
-                      onClick={() => setConfig({ ...config, coffee_show_first: choice })}
-                    >
-                      {choice === "bags" ? "Bags" : "Drinks"}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            )}
-            {config.coffee_cup_image !== undefined && (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <h3 className="font-semibold">Cup photo</h3>
-                  <p className="text-sm text-muted-foreground">
-                    Shown on the coffee card while drinks are on. Without a photo, the card shows a bag.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <CoffeeImageField
-                    itemName="the coffee cup"
-                    imageUrl={config.coffee_cup_image}
-                    onChange={(coffee_cup_image) => setConfig((current) => current && { ...current, coffee_cup_image })}
-                  />
-                  {config.coffee_cup_image && (
-                    <Button type="button" variant="outline" onClick={() => setConfig({ ...config, coffee_cup_image: "" })}>
-                      Remove
-                    </Button>
-                  )}
-                </div>
-              </div>
-            )}
-            {config.coffee_menu && (
-              <div className="space-y-4">
-                <div className="space-y-0.5">
-                  <h3 className="font-semibold">Coffee menu and prices</h3>
-                  <p className="text-sm text-muted-foreground">
-                    The app shows these when a customer opens the coffee screen. Press Save Configuration after a change.
-                  </p>
-                </div>
-                <CoffeeMenuEditor
-                  menu={config.coffee_menu}
-                  onChange={(change) =>
-                    setConfig((current) => current && { ...current, coffee_menu: change(current.coffee_menu ?? []) })
-                  }
-                />
-              </div>
-            )}
           </div>
 
           {config.app_slides && (
@@ -539,7 +314,7 @@ export function AppConfigManagement() {
           </div>
 
           <div className="flex justify-end pt-4 border-t">
-            <Button onClick={saveConfig} disabled={saving}>
+            <Button onClick={() => void saveConfig(appSlidesProblem(config.app_slides))} disabled={saving}>
               {saving ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />

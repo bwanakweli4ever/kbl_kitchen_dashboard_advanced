@@ -32,7 +32,7 @@ export function coffeeMenuProblem(menu: CoffeeMenuItem[] = []): string | null {
   return wrongPrice ? `Enter a price from 100 to 100,000 RWF for ${wrongPrice.name}.` : null;
 }
 
-/** Names, prices and availability of everything on the app's coffee screen. Saved with the settings. */
+/** Names, prices and availability of everything on the app's coffee screen. */
 export function CoffeeMenuEditor({
   menu,
   onChange,
