@@ -59,8 +59,16 @@ export function hasDeliveryLocation(order: Order) {
   return !["", "none", "location shared", "to be arranged with delivery person"].includes(info)
 }
 
+/** The app adds the customer's car to the pickup: "Bring to Street: White RAV4". */
+export function carOf(order: Order) {
+  return (order.delivery_address || order.delivery_info || "").match(/^Bring to Street:\s*(.+)$/i)?.[1]
+}
+
 function typeLabel(order: Order) {
-  if (order.pickup_type === "bring_to_street") return "Pickup — bring to street"
+  if (order.pickup_type === "bring_to_street") {
+    const car = carOf(order)
+    return car ? `Bring to car: ${car}` : "Pickup — bring to street"
+  }
   if (order.pickup_type === "i_will_pick") return "Pickup — I will pick"
   return isPickupOrder(order) ? "Pickup" : "Delivery"
 }

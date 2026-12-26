@@ -188,6 +188,7 @@ export function useNotifications({ isActive }: UseNotificationsProps) {
 
   return {
     announce,
+    showBrowserNotification,
     soundEnabled,
     setSoundEnabled,
     volume,

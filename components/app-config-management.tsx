@@ -15,11 +15,16 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { Settings, Save, Loader2 } from "lucide-react";
+import { CoffeeMenuEditor, coffeeMenuProblem, type CoffeeMenuItem } from "./coffee-menu-editor";
 
 interface AppConfig {
   orders_enabled: boolean;
   website_orders_enabled?: boolean;
   mobile_orders_enabled?: boolean;
+  coffee_orders_enabled?: boolean;
+  coffee_closed_message?: string;
+  coffee_bags_enabled?: boolean;
+  coffee_menu?: CoffeeMenuItem[];
   maintenance_message: string;
   special_announcement_enabled: boolean;
   special_announcement: string;
@@ -75,6 +80,12 @@ export function AppConfigManagement() {
 
   const saveConfig = async () => {
     if (!config) return;
+
+    const problem = coffeeMenuProblem(config.coffee_menu);
+    if (problem) {
+      toast({ title: "Not saved", description: problem, variant: "destructive" });
+      return;
+    }
 
     try {
       setSaving(true);
@@ -205,6 +216,73 @@ export function AppConfigManagement() {
                 setConfig({ ...config, orders_enabled: checked })
               }
             />
+          </div>
+
+          {/* Coffee in the app: always visible, orders only when on */}
+          <div className="space-y-4 border-t pt-4">
+            <div className="flex items-center justify-between">
+              <div className="space-y-0.5">
+                <Label htmlFor="coffee-orders">Coffee drinks enabled</Label>
+                <p className="text-sm text-muted-foreground">
+                  {config.coffee_orders_enabled === undefined
+                    ? "Not available yet: the server needs an update first."
+                    : "Allow orders of coffee and tea from the mobile app. When off, customers still see the drinks with the message below, but cannot order them."}
+                </p>
+              </div>
+              <Switch
+                id="coffee-orders"
+                checked={config.coffee_orders_enabled ?? false}
+                disabled={config.coffee_orders_enabled === undefined}
+                onCheckedChange={(checked) =>
+                  setConfig({ ...config, coffee_orders_enabled: checked })
+                }
+              />
+            </div>
+            {config.coffee_orders_enabled === false && (
+              <div className="space-y-2">
+                <Label htmlFor="coffee-message">Message while drinks are off</Label>
+                <Textarea
+                  id="coffee-message"
+                  value={config.coffee_closed_message ?? ""}
+                  onChange={(e) =>
+                    setConfig({ ...config, coffee_closed_message: e.target.value })
+                  }
+                  placeholder="Our baristas are getting ready. Coffee orders open soon!"
+                  rows={2}
+                />
+              </div>
+            )}
+            {config.coffee_bags_enabled !== undefined && (
+              <div className="flex items-center justify-between">
+                <div className="space-y-0.5">
+                  <Label htmlFor="coffee-bags">Bags of coffee enabled</Label>
+                  <p className="text-sm text-muted-foreground">
+                    Let customers order a bag in the app and pass by to collect it, also while drinks are off.
+                  </p>
+                </div>
+                <Switch
+                  id="coffee-bags"
+                  checked={config.coffee_bags_enabled}
+                  onCheckedChange={(checked) =>
+                    setConfig({ ...config, coffee_bags_enabled: checked })
+                  }
+                />
+              </div>
+            )}
+            {config.coffee_menu && (
+              <div className="space-y-4">
+                <div className="space-y-0.5">
+                  <h3 className="font-semibold">Coffee menu and prices</h3>
+                  <p className="text-sm text-muted-foreground">
+                    The app shows these when a customer opens the coffee screen. Press Save Configuration after a change.
+                  </p>
+                </div>
+                <CoffeeMenuEditor
+                  menu={config.coffee_menu}
+                  onChange={(coffee_menu) => setConfig({ ...config, coffee_menu })}
+                />
+              </div>
+            )}
           </div>
 
           {/* Site config */}

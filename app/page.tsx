@@ -60,6 +60,7 @@ import { DrinksManagement } from "../components/drinks-management";
 import { CombosManagement } from "../components/combos-management";
 import { useNotifications } from "../hooks/use-notifications";
 import { useRealTimeOrders, type Order } from "../hooks/use-real-time-orders";
+import { ArrivalAlert } from "../components/arrival-alert";
 import { useMessageWatcher, type IncomingMessage } from "../hooks/use-message-watcher";
 import { AlertsPanel, AlertControls, type KitchenAlert } from "../components/alerts-panel";
 import { LiveStatus } from "../components/live-status";
@@ -2282,6 +2283,12 @@ ${receiverAddressSection}`;
             ))}
           </nav>
 
+          <ArrivalAlert
+            orders={orders}
+            soundEnabled={soundEnabled}
+            volume={notificationSystem.volume}
+            notify={notificationSystem.showBrowserNotification}
+          />
           <main className="w-full min-w-0 flex-1 p-3 sm:p-5">
         {/* Orders Tab */}
         <TabsContent value="orders">
