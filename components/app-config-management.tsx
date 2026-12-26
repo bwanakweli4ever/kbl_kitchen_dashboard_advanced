@@ -24,6 +24,7 @@ interface AppConfig {
   coffee_orders_enabled?: boolean;
   coffee_closed_message?: string;
   coffee_bags_enabled?: boolean;
+  coffee_show_first?: "bags" | "drinks";
   coffee_menu?: CoffeeMenuItem[];
   maintenance_message: string;
   special_announcement_enabled: boolean;
@@ -267,6 +268,27 @@ export function AppConfigManagement() {
                     setConfig({ ...config, coffee_bags_enabled: checked })
                   }
                 />
+              </div>
+            )}
+            {config.coffee_show_first && (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <Label id="coffee-first-label">Show first on the coffee page</Label>
+                  <p className="text-sm text-muted-foreground">What customers see at the top in the app.</p>
+                </div>
+                <div role="group" aria-labelledby="coffee-first-label" className="flex gap-2">
+                  {(["bags", "drinks"] as const).map((choice) => (
+                    <Button
+                      key={choice}
+                      type="button"
+                      variant={config.coffee_show_first === choice ? "default" : "outline"}
+                      aria-pressed={config.coffee_show_first === choice}
+                      onClick={() => setConfig({ ...config, coffee_show_first: choice })}
+                    >
+                      {choice === "bags" ? "Bags" : "Drinks"}
+                    </Button>
+                  ))}
+                </div>
               </div>
             )}
             {config.coffee_menu && (
