@@ -45,7 +45,8 @@ import {
   EyeOff,
   KeyRound,
   ShieldCheck,
-  Lock
+  Lock,
+  Megaphone
 } from "lucide-react";
 import { MessagesView } from "../components/messages-view";
 import { OrderStatusDialog } from "../components/order-status-dialog";
@@ -61,6 +62,7 @@ import { CombosManagement } from "../components/combos-management";
 import { useNotifications } from "../hooks/use-notifications";
 import { useRealTimeOrders, type Order } from "../hooks/use-real-time-orders";
 import { ArrivalAlert } from "../components/arrival-alert";
+import { SendNotification } from "../components/send-notification";
 import { useMessageWatcher, type IncomingMessage } from "../hooks/use-message-watcher";
 import { AlertsPanel, AlertControls, type KitchenAlert } from "../components/alerts-panel";
 import { LiveStatus } from "../components/live-status";
@@ -1832,6 +1834,7 @@ ${receiverAddressSection}`;
         { value: "completed", label: "Completed (calendar)", icon: CalendarDays, badge: 0 },
         { value: "history", label: "Delivery history", icon: Clock, badge: 0 },
         { value: "customers", label: "Customers", icon: Users, badge: 0 },
+        { value: "announce", label: "Send notification", icon: Megaphone, badge: 0 },
         { value: "analytics", label: "Sales reports", icon: BarChart3, badge: 0 },
       ],
     },
@@ -2392,6 +2395,10 @@ ${receiverAddressSection}`;
         {/* Drinks Tab */}
         <TabsContent value="drinks">
           <DrinksManagement token={token} />
+        </TabsContent>
+
+        <TabsContent value="announce">
+          <SendNotification />
         </TabsContent>
 
         {/* Combos Tab */}
