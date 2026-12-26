@@ -4,12 +4,11 @@ import { useRef, useState } from "react";
 import { ImagePlus, Loader2 } from "lucide-react";
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "https://backend.kblbites.com";
-const MAX_SIDE = 1000;
 
 /** Phone photos are far larger than the app needs, so shrink them before sending. */
-async function shrink(file: File): Promise<Blob> {
+async function shrink(file: File, maxSide: number): Promise<Blob> {
   const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);
@@ -31,10 +30,12 @@ async function shrink(file: File): Promise<Blob> {
 export function CoffeeImageField({
   itemName,
   imageUrl,
+  maxSide = 1000,
   onChange,
 }: {
   itemName: string;
   imageUrl: string;
+  maxSide?: number;
   onChange: (imageUrl: string) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -45,7 +46,7 @@ export function CoffeeImageField({
     setUploading(true);
     setError("");
     try {
-      const picture = await shrink(file).catch(() => {
+      const picture = await shrink(file, maxSide).catch(() => {
         throw new Error("This file is not a picture we can use. Try a JPEG or PNG.");
       });
       const response = await fetch("/api/config/coffee-images", {

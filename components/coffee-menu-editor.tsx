@@ -38,10 +38,11 @@ export function CoffeeMenuEditor({
   onChange,
 }: {
   menu: CoffeeMenuItem[];
-  onChange: (menu: CoffeeMenuItem[]) => void;
+  /** Gets a function, because a picture can finish uploading after other edits. */
+  onChange: (change: (menu: CoffeeMenuItem[]) => CoffeeMenuItem[]) => void;
 }) {
   const update = (id: string, change: Partial<CoffeeMenuItem>) =>
-    onChange(menu.map((item) => (item.id === id ? { ...item, ...change } : item)));
+    onChange((current) => current.map((item) => (item.id === id ? { ...item, ...change } : item)));
 
   return (
     <div className="space-y-6">
@@ -105,7 +106,7 @@ export function CoffeeMenuEditor({
                   variant="ghost"
                   size="icon"
                   aria-label={`Remove ${item.name || "item"}`}
-                  onClick={() => onChange(menu.filter((other) => other.id !== item.id))}
+                  onClick={() => onChange((current) => current.filter((other) => other.id !== item.id))}
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
@@ -116,8 +117,8 @@ export function CoffeeMenuEditor({
             variant="outline"
             size="sm"
             onClick={() =>
-              onChange([
-                ...menu,
+              onChange((current) => [
+                ...current,
                 { id: `${type}_${Date.now()}`, name: "", type, size: "", price: 0, available: true, image_url: "" },
               ])
             }

@@ -15,6 +15,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { Settings, Save, Loader2 } from "lucide-react";
+import { CoffeeImageField } from "./coffee-image-field";
+import { AppSlidesEditor, appSlidesProblem, type AppSlide } from "./app-slides-editor";
 import { CoffeeMenuEditor, coffeeMenuProblem, type CoffeeMenuItem } from "./coffee-menu-editor";
 
 interface AppConfig {
@@ -26,6 +28,8 @@ interface AppConfig {
   coffee_bags_enabled?: boolean;
   coffee_show_first?: "bags" | "drinks";
   coffee_menu?: CoffeeMenuItem[];
+  app_slides?: AppSlide[];
+  coffee_cup_image?: string;
   maintenance_message: string;
   special_announcement_enabled: boolean;
   special_announcement: string;
@@ -82,7 +86,7 @@ export function AppConfigManagement() {
   const saveConfig = async () => {
     if (!config) return;
 
-    const problem = coffeeMenuProblem(config.coffee_menu);
+    const problem = coffeeMenuProblem(config.coffee_menu) ?? appSlidesProblem(config.app_slides);
     if (problem) {
       toast({ title: "Not saved", description: problem, variant: "destructive" });
       return;
@@ -291,6 +295,28 @@ export function AppConfigManagement() {
                 </div>
               </div>
             )}
+            {config.coffee_cup_image !== undefined && (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <h3 className="font-semibold">Cup photo</h3>
+                  <p className="text-sm text-muted-foreground">
+                    Shown on the coffee card while drinks are on. Without a photo, the card shows a bag.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <CoffeeImageField
+                    itemName="the coffee cup"
+                    imageUrl={config.coffee_cup_image}
+                    onChange={(coffee_cup_image) => setConfig((current) => current && { ...current, coffee_cup_image })}
+                  />
+                  {config.coffee_cup_image && (
+                    <Button type="button" variant="outline" onClick={() => setConfig({ ...config, coffee_cup_image: "" })}>
+                      Remove
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
             {config.coffee_menu && (
               <div className="space-y-4">
                 <div className="space-y-0.5">
@@ -301,11 +327,30 @@ export function AppConfigManagement() {
                 </div>
                 <CoffeeMenuEditor
                   menu={config.coffee_menu}
-                  onChange={(coffee_menu) => setConfig({ ...config, coffee_menu })}
+                  onChange={(change) =>
+                    setConfig((current) => current && { ...current, coffee_menu: change(current.coffee_menu ?? []) })
+                  }
                 />
               </div>
             )}
           </div>
+
+          {config.app_slides && (
+            <div className="space-y-4 border-t pt-4">
+              <div className="space-y-0.5">
+                <h3 className="font-semibold">Slider at the top of the app</h3>
+                <p className="text-sm text-muted-foreground">
+                  Wide pictures look best. Customers see a change the next time they start the app. Press Save Configuration after a change.
+                </p>
+              </div>
+              <AppSlidesEditor
+                slides={config.app_slides}
+                onChange={(change) =>
+                  setConfig((current) => current && { ...current, app_slides: change(current.app_slides ?? []) })
+                }
+              />
+            </div>
+          )}
 
           {/* Site config */}
           <div className="space-y-4 border-t pt-6 mt-4">
