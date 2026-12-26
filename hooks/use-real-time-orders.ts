@@ -12,6 +12,19 @@ function isWeakCustomerName(value: string | null | undefined) {
   return !normalized || normalized === "unknown customer" || normalized === "customer"
 }
 
+const TIME_FIELDS = ["created_at", "updated_at", "customer_here_at", "rider_assigned_at", "delivered_at", "payment_received_at"]
+
+// The server sends these times in UTC but without saying so ("2026-12-26T12:07:02"), and the browser
+// would read them as Kigali time: a brand-new order then looks 2 hours old.
+function withUtcTimes(order: any) {
+  const fixed = { ...order }
+  for (const field of TIME_FIELDS) {
+    const value = fixed[field]
+    if (typeof value === "string" && /T\d{2}:\d{2}/.test(value) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(value)) fixed[field] = `${value}Z`
+  }
+  return fixed
+}
+
 function resolveOrderCustomerName(order: any) {
   const candidates = [order?.profile_name, order?.customer_name, order?.user_name, order?.name]
   const strong = candidates.find((name) => !isWeakCustomerName(name))
@@ -190,7 +203,7 @@ export function useRealTimeOrders({
         
         if (ordersArray.length > 0) {
           const normalizedOrders = ordersArray.map((order: any) => ({
-            ...order,
+            ...withUtcTimes(order),
             profile_name: resolveOrderCustomerName(order),
           }))
 

@@ -4,7 +4,44 @@ import type { ReactNode } from "react"
 import { ClipboardList, MessageSquare } from "lucide-react"
 import type { Order } from "@/hooks/use-real-time-orders"
 
-export type CardItem = { quantity: number; name: string; details: string }
+export type CardItem = {
+  quantity: number
+  name: string
+  details?: string
+  /** What goes in it: ingredients, or for a deal each product ("1 x KBL Tacos"). */
+  parts?: string[]
+  spice?: string
+  sauce?: string
+}
+
+/** "Tacos and drinks (Tacos and drinks)" is saved when the product and its size share a name. */
+export function withoutRepeat(name: string) {
+  const match = name.trim().match(/^(.+?)\s*\((.+)\)$/)
+  return match && match[1].trim().toLowerCase() === match[2].trim().toLowerCase() ? match[1].trim() : name
+}
+
+const isChosen = (value: unknown) =>
+  Array.isArray(value) ? value.length > 0 : !!value && !["", "none"].includes(String(value).trim().toLowerCase())
+
+/**
+ * The order itself also stores ingredients, sauce and spice, copied from its first item. They may fill
+ * a gap only when there is one item, or when no item has its own: otherwise a tacos deal would show
+ * the sauce chosen for the sandwich next to it.
+ */
+export function sharedChoices(order: Order, items: any[]): Pick<Order, "ingredients" | "sauce" | "spice_level"> {
+  const usable = (field: "ingredients" | "sauce" | "spice_level") => items.length === 1 || !items.some((item) => isChosen(item[field]))
+  return {
+    ingredients: usable("ingredients") ? order.ingredients : [],
+    sauce: usable("sauce") ? order.sauce : "None",
+    spice_level: usable("spice_level") ? order.spice_level : "None",
+  }
+}
+
+const COUNTED = /^(\d+)\s*[x×]\s*(.+)$/i
+
+function hasRealName(name?: string | null) {
+  return !["", "unknown", "customer", "unknown customer"].includes((name || "").trim().toLowerCase())
+}
 
 export function isPickupOrder(order: Order) {
   return !!order.pickup_type || /pick\s*-?\s*up/i.test(order.delivery_info || "")
@@ -98,6 +135,13 @@ export function OrderCard({
         </div>
       )}
 
+      <div className="flex flex-wrap items-baseline gap-x-2 border-t border-[#DDE4DE] pt-2.5">
+        <span className="min-w-0 break-words text-[22px] font-extrabold leading-tight">
+          {hasRealName(order.profile_name) ? order.profile_name : order.wa_id ? `+${order.wa_id.replace(/\D/g, "")}` : "No name given"}
+        </span>
+        <span className="text-sm font-semibold text-[#4A5A50]">{visitsLabel(order.customer_total_orders)}</span>
+      </div>
+
       <div className="flex flex-wrap gap-1.5">
         <span className={`${chip} bg-indigo-50 text-blue-900`}>{typeLabel(order)}</span>
         <span className={`${chip} ${paid ? "bg-green-100 text-green-900" : "bg-amber-100 text-amber-900"}`}>
@@ -118,21 +162,48 @@ export function OrderCard({
         {statusNote && <span className={`${chip} bg-purple-100 text-purple-900`}>{statusNote}</span>}
       </div>
 
-      <div className="break-words text-[15px] font-semibold">
-        {order.profile_name || "Unknown"}{" "}
-        <span className="font-medium text-[#4A5A50]">· {visitsLabel(order.customer_total_orders)}</span>
-      </div>
-
-      <ul className="flex list-disc flex-col gap-1.5 rounded-[10px] bg-[#F7F9F6] py-2.5 pl-7 pr-3">
-        {items.length === 0 && <li className="text-[15px]">No items found — open Details</li>}
-        {items.map((item, index) => (
-          <li key={index} className="text-[15px]">
-            <b>
-              {item.quantity}× {item.name}
-            </b>
-            {item.details && <div className="text-sm text-[#4A5A50]">{item.details}</div>}
-          </li>
-        ))}
+      <ul className="flex flex-col divide-y divide-[#DDE4DE] rounded-[10px] bg-[#F3F6F2] px-3">
+        {items.length === 0 && <li className="py-2.5 text-base">No items found — open Details</li>}
+        {items.map((item, index) => {
+          const parts = item.parts || []
+          const isDeal = parts.length > 0 && parts.every((part) => COUNTED.test(part))
+          return (
+            <li key={index} className="flex gap-2.5 py-2.5">
+              <span className="flex h-8 min-w-8 shrink-0 items-center justify-center rounded-lg bg-[#13201A] px-1.5 text-lg font-extrabold text-white">
+                {item.quantity}
+                <span className="sr-only"> times</span>
+              </span>
+              <div className="min-w-0 flex-1 break-words">
+                <div className="pt-0.5 text-lg font-extrabold leading-snug">{item.name}</div>
+                {isDeal ? (
+                  <ul className="mt-1 flex flex-col gap-0.5 text-base font-semibold">
+                    {parts.map((part, partIndex) => {
+                      const [, count, name] = part.match(COUNTED) as RegExpMatchArray
+                      return (
+                        <li key={partIndex}>
+                          {count} × {name}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                ) : (
+                  parts.length > 0 && <div className="mt-0.5 text-base">{parts.join(", ")}</div>
+                )}
+                {item.sauce && (
+                  <div className="mt-0.5 text-base">
+                    <b>Sauce:</b> {item.sauce}
+                  </div>
+                )}
+                {item.spice && (
+                  <div className="mt-0.5 text-base">
+                    <b>Spice:</b> {item.spice}
+                  </div>
+                )}
+                {item.details && <div className="text-[15px] text-[#4A5A50]">{item.details}</div>}
+              </div>
+            </li>
+          )
+        })}
       </ul>
 
       {order.coupon_code && coupon && (

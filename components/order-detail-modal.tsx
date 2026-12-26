@@ -35,7 +35,7 @@ import { config } from "@/lib/config"
 import { ChatWidget } from "./chat-widget"
 import { type Order } from "../hooks/use-real-time-orders"
 import { DeliveryMap, parseCoordinates } from "./delivery-map"
-import { hasDeliveryLocation } from "./order-card"
+import { hasDeliveryLocation, sharedChoices, withoutRepeat } from "./order-card"
 
 // Helper function to get stored token
 function getStoredToken(): string | null {
@@ -567,6 +567,7 @@ export function OrderDetailModal({
   }
   const rawMain = rawItems.filter((item: any) => !isAddonItem(item))
   const rawAddons = rawItems.filter((item: any) => isAddonItem(item))
+  const shared = sharedChoices(order, rawMain)
 
   // Apply order-level fallbacks only to main items (so add-ons never inherit main item's size/ingredients)
   const mainItems = rawMain.map((item: any) => ({
@@ -575,13 +576,13 @@ export function OrderDetailModal({
     quantity: item.quantity || order.quantity || 1,
     ingredients: (item.ingredients && Array.isArray(item.ingredients) && item.ingredients.length > 0)
       ? item.ingredients
-      : (Array.isArray(order.ingredients) && order.ingredients.length > 0 ? order.ingredients : []),
+      : (Array.isArray(shared.ingredients) && shared.ingredients.length > 0 ? shared.ingredients : []),
     spice_level: (item.spice_level && item.spice_level !== 'None' && item.spice_level !== 'none' && item.spice_level !== '')
       ? item.spice_level
-      : (order.spice_level && order.spice_level !== 'None' && order.spice_level !== 'none' && order.spice_level !== '' ? order.spice_level : 'None'),
+      : (shared.spice_level && shared.spice_level !== 'None' && shared.spice_level !== 'none' && shared.spice_level !== '' ? shared.spice_level : 'None'),
     sauce: (item.sauce && item.sauce !== 'None' && item.sauce !== 'none' && item.sauce !== '')
       ? item.sauce
-      : (order.sauce && order.sauce !== 'None' && order.sauce !== 'none' && order.sauce !== '' ? order.sauce : 'None'),
+      : (shared.sauce && shared.sauce !== 'None' && shared.sauce !== 'none' && shared.sauce !== '' ? shared.sauce : 'None'),
     price: item.price || 0,
     product_display_name: item.product_display_name ?? null,
     product_label: item.product_label ?? null,
@@ -726,8 +727,8 @@ export function OrderDetailModal({
             {mainItems.map((item: any, idx: number) => {
               const itemIngredients: string[] = Array.isArray(item.ingredients) && item.ingredients.length > 0
                 ? item.ingredients
-                : (Array.isArray(order.ingredients) && order.ingredients.length > 0
-                    ? order.ingredients
+                : (Array.isArray(shared.ingredients) && shared.ingredients.length > 0
+                    ? shared.ingredients
                     : [])
               
               const coffeeParsed = parseCoffeeItem ? parseCoffeeItem(item) : { isCoffee: false, type: '', sugarDisplay: '' }
@@ -738,21 +739,22 @@ export function OrderDetailModal({
               const productName = getBreadChoice(rawSize, item)
               const displaySize = getSizeDisplayName(productName)
               // Prefer saved product_label (e.g. "Medium Sandwich", "Light Twister (Wrap)", "Ultimate Combo (Large Sandwich)")
-              const productTypeLabel = item.product_label
+              const productTypeLabel = withoutRepeat(item.product_label
                 || (item.product_display_name ? `${item.name || displaySize} (${item.product_display_name})` : null)
                 || (coffeeParsed.isCoffee ? coffeeParsed.type : displaySize)
+                || "")
               
               let itemSpice = (item.spice_level && item.spice_level !== 'None' && item.spice_level !== 'none' && item.spice_level !== '')
                 ? item.spice_level
-                : (order.spice_level && order.spice_level !== 'None' && order.spice_level !== 'none' && order.spice_level !== ''
-                    ? order.spice_level
+                : (shared.spice_level && shared.spice_level !== 'None' && shared.spice_level !== 'none' && shared.spice_level !== ''
+                    ? shared.spice_level
                     : 'None')
               itemSpice = itemSpice.split('Drinks:')[0].split('🥤')[0].trim()
               
               let itemSauce = (item.sauce && item.sauce !== 'None' && item.sauce !== 'none' && item.sauce !== '')
                 ? item.sauce
-                : (order.sauce && order.sauce !== 'None' && order.sauce !== 'none' && order.sauce !== ''
-                    ? order.sauce
+                : (shared.sauce && shared.sauce !== 'None' && shared.sauce !== 'none' && shared.sauce !== ''
+                    ? shared.sauce
                     : 'None')
               itemSauce = itemSauce
                 .replace(/\s*[A-Za-z\s]+Wrap\s*x\d+.*?Price.*?RWF.*?/gi, '')

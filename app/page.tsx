@@ -61,7 +61,7 @@ import { useRealTimeOrders, type Order } from "../hooks/use-real-time-orders";
 import { useMessageWatcher, type IncomingMessage } from "../hooks/use-message-watcher";
 import { AlertsPanel, AlertControls, type KitchenAlert } from "../components/alerts-panel";
 import { LiveStatus } from "../components/live-status";
-import { OrderCard, isPickupOrder, type CardItem } from "../components/order-card";
+import { OrderCard, isPickupOrder, sharedChoices, withoutRepeat, type CardItem } from "../components/order-card";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -218,7 +218,7 @@ export default function KitchenDashboard() {
       const next = prev.filter((id) => {
         const order = orders.find((o) => o.id === id);
         const status = (order?.status || "").toLowerCase();
-        return !!order && (status === "pending" || status === "received");
+        return !!order && ["pending", "pending_location", "received"].includes(status);
       });
       return next.length === prev.length ? prev : next;
     });
@@ -227,7 +227,7 @@ export default function KitchenDashboard() {
       const next = prev.filter((alert) => {
         if (alert.kind !== "order") return true;
         const status = (orders.find((o) => o.id === alert.orderId)?.status || "").toLowerCase();
-        return ["pending", "received", "acknowledged"].includes(status);
+        return ["pending", "pending_location", "received", "acknowledged"].includes(status);
       });
       return next.length === prev.length ? prev : next;
     });
@@ -1725,6 +1725,7 @@ ${receiverAddressSection}`;
   // ---- Orders board helpers ----
   const STATUS_LABEL: Record<string, string> = {
     pending: "Waiting to accept",
+    pending_location: "Waiting to accept",
     received: "New",
     acknowledged: "Confirmed",
     preparing: "Preparing",
@@ -1733,7 +1734,7 @@ ${receiverAddressSection}`;
   };
   const statusGroupOf = (status?: string): "new" | "preparing" | "ready" | "other" => {
     const s = (status || "").toLowerCase();
-    if (s === "pending" || s === "received" || s === "acknowledged") return "new";
+    if (["pending", "pending_location", "received", "acknowledged"].includes(s)) return "new";
     if (s === "preparing") return "preparing";
     if (s === "ready" || s === "out_for_delivery") return "ready";
     return "other";
@@ -1742,6 +1743,9 @@ ${receiverAddressSection}`;
   const nextStepFor = (order: Order): { label: string; status: string; className: string } | null => {
     const s = (order.status || "").toLowerCase();
     if (s === "pending") return { label: "Accept order", status: "received", className: "bg-orange-700 hover:bg-orange-800" };
+    // Orders from the website arrive without a location. "acknowledged" (not "received") keeps the server
+    // listening for the address the customer sends next on WhatsApp.
+    if (s === "pending_location") return { label: "Accept order", status: "acknowledged", className: "bg-orange-700 hover:bg-orange-800" };
     if (s === "received" || s === "acknowledged") return { label: "Start preparing", status: "preparing", className: "bg-orange-700 hover:bg-orange-800" };
     if (s === "preparing") return { label: "Mark ready", status: "ready", className: "bg-blue-700 hover:bg-blue-800" };
     if (s === "ready" || s === "out_for_delivery") return { label: isPickupOrder(order) ? "Mark picked up" : "Mark delivered", status: "delivered", className: "bg-green-700 hover:bg-green-800" };
@@ -1841,13 +1845,14 @@ ${receiverAddressSection}`;
       };
       const rawMain = rawItems.filter((it: any) => !isAddonItem(it));
       const rawAddons = rawItems.filter((it: any) => isAddonItem(it));
+      const shared = sharedChoices(order, rawMain);
       const mainItems = rawMain.map((item: any) => ({
         name: item.name || '',
         size: item.size || order.size || '',
         quantity: item.quantity || order.quantity || 1,
-        ingredients: (item.ingredients && Array.isArray(item.ingredients) && item.ingredients.length > 0) ? item.ingredients : (Array.isArray(order.ingredients) && order.ingredients.length > 0 ? order.ingredients : []),
-        spice_level: (item.spice_level && item.spice_level !== 'None' && item.spice_level !== 'none' && item.spice_level !== '') ? item.spice_level : (order.spice_level && order.spice_level !== 'None' && order.spice_level !== 'none' && order.spice_level !== '' ? order.spice_level : 'None'),
-        sauce: (item.sauce && item.sauce !== 'None' && item.sauce !== 'none' && item.sauce !== '') ? item.sauce : (order.sauce && order.sauce !== 'None' && order.sauce !== 'none' && order.sauce !== '' ? order.sauce : 'None'),
+        ingredients: (item.ingredients && Array.isArray(item.ingredients) && item.ingredients.length > 0) ? item.ingredients : (Array.isArray(shared.ingredients) && shared.ingredients.length > 0 ? shared.ingredients : []),
+        spice_level: (item.spice_level && item.spice_level !== 'None' && item.spice_level !== 'none' && item.spice_level !== '') ? item.spice_level : (shared.spice_level && shared.spice_level !== 'None' && shared.spice_level !== 'none' && shared.spice_level !== '' ? shared.spice_level : 'None'),
+        sauce: (item.sauce && item.sauce !== 'None' && item.sauce !== 'none' && item.sauce !== '') ? item.sauce : (shared.sauce && shared.sauce !== 'None' && shared.sauce !== 'none' && shared.sauce !== '' ? shared.sauce : 'None'),
         price: item.price || 0,
         product_display_name: item.product_display_name ?? null,
         product_label: item.product_label ?? null,
@@ -1884,8 +1889,8 @@ ${receiverAddressSection}`;
         // Get ingredients - ensure it's always an array
         const itemIngredients: string[] = Array.isArray(item.ingredients) && item.ingredients.length > 0
           ? item.ingredients
-          : (Array.isArray(order.ingredients) && order.ingredients.length > 0
-              ? order.ingredients
+          : (Array.isArray(shared.ingredients) && shared.ingredients.length > 0
+              ? shared.ingredients
               : []);
         
         // Get product name - prefer item size, fallback to order size
@@ -1934,8 +1939,8 @@ ${receiverAddressSection}`;
         // Clean spice - remove any "Drinks:" contamination
         let itemSpice = (item.spice_level && item.spice_level !== 'None' && item.spice_level !== 'none' && item.spice_level !== '')
           ? item.spice_level
-          : (order.spice_level && order.spice_level !== 'None' && order.spice_level !== 'none' && order.spice_level !== ''
-              ? order.spice_level
+          : (shared.spice_level && shared.spice_level !== 'None' && shared.spice_level !== 'none' && shared.spice_level !== ''
+              ? shared.spice_level
               : 'None');
         // Remove "Drinks:" text from spice
         itemSpice = itemSpice.split('Drinks:')[0].split('🥤')[0].trim();
@@ -1943,8 +1948,8 @@ ${receiverAddressSection}`;
         // Clean sauce - remove "Drinks:" and corrupted characters
         let itemSauce = (item.sauce && item.sauce !== 'None' && item.sauce !== 'none' && item.sauce !== '')
           ? item.sauce
-          : (order.sauce && order.sauce !== 'None' && order.sauce !== 'none' && order.sauce !== ''
-              ? order.sauce
+          : (shared.sauce && shared.sauce !== 'None' && shared.sauce !== 'none' && shared.sauce !== ''
+              ? shared.sauce
               : 'None');
         // CRITICAL: Remove price information contamination
         // Remove patterns like "Regular Wrap x1 - Price 6500 RWF each - Total 6500 RWF"
@@ -1977,12 +1982,13 @@ ${receiverAddressSection}`;
           lines.push({ quantity, name: `${coffee.type || item.name || 'Coffee'}${cupSize ? ` (${cupSize})` : ''}`, details: coffee.sugarDisplay || '' });
           return;
         }
-        const details = [
-          itemIngredients.map((ingredient) => ingredient.replace(/-/g, ' ')).join(', '),
-          itemSpice && itemSpice !== 'None' ? `spice: ${itemSpice}` : '',
-          itemSauce !== 'None' ? `sauce: ${itemSauce.replace(/-/g, ' ')}` : '',
-        ].filter(Boolean).join(' · ');
-        lines.push({ quantity, name: sizeColumnLabel || displaySize, details });
+        lines.push({
+          quantity,
+          name: withoutRepeat(sizeColumnLabel || displaySize),
+          parts: itemIngredients.map((ingredient) => ingredient.replace(/-/g, ' ').trim()).filter(Boolean),
+          spice: itemSpice && itemSpice !== 'None' ? itemSpice : undefined,
+          sauce: itemSauce !== 'None' ? itemSauce.replace(/-/g, ' ') : undefined,
+        });
       });
       addonOnlyItems.forEach((addon) => lines.push({ quantity: addon.quantity, name: addon.name, details: 'Add-on' }));
     } catch (parseError) {
@@ -2074,7 +2080,7 @@ ${receiverAddressSection}`;
             ? `Check the price: the items add up to ${formatCurrency(pricing.subtotal)}, ${formatCurrency(pricing.unexplainedGap)} more than the saved total. No discount is recorded.`
             : undefined
         }
-        statusNote={["pending", "acknowledged", "out_for_delivery"].includes(status) ? STATUS_LABEL[status] : undefined}
+        statusNote={["pending", "pending_location", "acknowledged", "out_for_delivery"].includes(status) ? STATUS_LABEL[status] : undefined}
         isNew={statusGroupOf(order.status) === "new"}
         step={step}
         busy={updatingOrders.has(order.id)}
