@@ -1,7 +1,6 @@
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
 import ErrorBoundary from '../components/error-boundary'
-import { FcmProvider } from '../components/fcm-provider'
 import { ChunkReloadGuard } from '../components/chunk-reload-guard'
 
 export const viewport: Viewport = {
@@ -48,7 +47,6 @@ export default function RootLayout({
       <body suppressHydrationWarning={true}>
         <ErrorBoundary>
           <ChunkReloadGuard />
-          <FcmProvider />
           {children}
         </ErrorBoundary>
       </body>
