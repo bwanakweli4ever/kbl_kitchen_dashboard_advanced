@@ -1,7 +1,7 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { ClipboardList, MessageSquare } from "lucide-react"
+import { ClipboardList, MessageSquare, UserRound } from "lucide-react"
 import type { Order } from "@/hooks/use-real-time-orders"
 
 export type CardItem = {
@@ -71,6 +71,22 @@ function visitsLabel(count: number) {
   return `${count}${suffix} order`
 }
 
+/** "alex bwana" -> "AB", "Alex" -> "A". Empty when the name has no letters, such as only emoji. */
+function initialsOf(name: string) {
+  const words = name.split(/\s+/).map((word) => word.match(/\p{L}/u)?.[0]).filter(Boolean) as string[]
+  return (words.length > 1 ? words[0] + words[words.length - 1] : words[0] || "").toUpperCase()
+}
+
+// All dark enough for white letters
+const AVATAR_COLOURS = ["#1D4ED8", "#B91C1C", "#047857", "#7E22CE", "#9A3412", "#0E7490", "#BE185D", "#4D5B13"]
+
+/** The same customer always gets the same colour, so staff recognise regulars at a glance. */
+function avatarColour(key: string) {
+  let sum = 0
+  for (const char of key) sum = (sum * 31 + char.charCodeAt(0)) >>> 0
+  return AVATAR_COLOURS[sum % AVATAR_COLOURS.length]
+}
+
 const chip = "inline-flex items-center rounded-full px-2.5 py-1 text-[13px] font-semibold"
 const smallButton =
   "inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-[10px] border border-[#C9D3CB] bg-white px-2 text-[15px] font-semibold text-[#13201A] hover:bg-[#F0F5F0] disabled:opacity-60"
@@ -118,11 +134,32 @@ export function OrderCard({
   const pickup = isPickupOrder(order)
   const border = order.customer_here_at ? "border-orange-700" : isNew ? "border-orange-300" : "border-[#DDE4DE]"
   const address = order.delivery_address || order.delivery_info
+  const phone = order.wa_id ? `+${order.wa_id.replace(/\D/g, "")}` : ""
+  const named = hasRealName(order.profile_name)
+  const initials = named ? initialsOf(order.profile_name) : ""
 
   return (
     <article id={`order-${order.id}`} className={`flex scroll-mt-4 flex-col gap-2.5 rounded-xl border-2 bg-white p-3.5 ${border}`}>
-      <div className="flex flex-wrap items-baseline gap-2">
-        <span className="text-2xl font-extrabold">#{order.id}</span>
+      {/* Who ordered comes first: staff call customers by name */}
+      <div className="flex items-center gap-3">
+        <span
+          aria-hidden="true"
+          className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-[22px] font-extrabold text-white"
+          style={{ backgroundColor: avatarColour(phone || order.profile_name || "") }}
+        >
+          {initials || <UserRound className="h-7 w-7" />}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="break-words text-[28px] font-extrabold leading-[1.1]">{named ? order.profile_name : phone || "No name given"}</div>
+          <div className="mt-1 text-[15px] font-semibold text-[#4A5A50]">
+            {visitsLabel(order.customer_total_orders)}
+            {named && phone && ` · ${phone}`}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-baseline gap-2 border-t border-[#DDE4DE] pt-2.5">
+        <span className="text-xl font-extrabold">#{order.id}</span>
         <span className="text-sm font-semibold text-[#4A5A50]" title={new Date(order.created_at).toLocaleString()}>
           {ago}
         </span>
@@ -134,13 +171,6 @@ export function OrderCard({
           {priceWarning}
         </div>
       )}
-
-      <div className="flex flex-wrap items-baseline gap-x-2 border-t border-[#DDE4DE] pt-2.5">
-        <span className="min-w-0 break-words text-[22px] font-extrabold leading-tight">
-          {hasRealName(order.profile_name) ? order.profile_name : order.wa_id ? `+${order.wa_id.replace(/\D/g, "")}` : "No name given"}
-        </span>
-        <span className="text-sm font-semibold text-[#4A5A50]">{visitsLabel(order.customer_total_orders)}</span>
-      </div>
 
       <div className="flex flex-wrap gap-1.5">
         <span className={`${chip} bg-indigo-50 text-blue-900`}>{typeLabel(order)}</span>
