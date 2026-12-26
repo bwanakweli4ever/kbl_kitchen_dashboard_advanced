@@ -54,6 +54,7 @@ import {
 import { MessagesView } from "../components/messages-view";
 import { OrderStatusDialog } from "../components/order-status-dialog";
 import { CustomersTableView } from "../components/customers-table-view";
+import { CustomersForStaff } from "../components/customers-for-staff";
 import { DeliveredOrdersCalendarView as CompletedOrdersCalendarView } from "../components/delivered-orders-calendar-view";
 import { DeliveredOrdersView } from "../components/delivered-orders-view";
 import { OrdersChart } from "../components/orders-chart";
@@ -1915,7 +1916,7 @@ ${receiverAddressSection}`;
 
   // ---- Side menu: every screen, grouped and labelled ----
   const OWNER_ONLY_PAGES = new Set([
-    "customers", "announce", "feedback", "signups", "analytics", "products", "addons", "drinks", "combos", "config", "accounts",
+    "announce", "feedback", "signups", "analytics", "products", "addons", "drinks", "combos", "config", "accounts",
   ]);
   const NAV_GROUPS = [
     {
@@ -2478,12 +2479,12 @@ ${receiverAddressSection}`;
 
         {/* Customers Tab */}
         <TabsContent value="customers">
-          <CustomersTableView token={token} />
+          {isOwner ? <CustomersTableView token={token} /> : <CustomersForStaff />}
         </TabsContent>
 
         {/* Messages Tab */}
         <TabsContent value="messages">
-          <MessagesView token={token} />
+          <MessagesView token={token} canExport={isOwner} />
         </TabsContent>
 
         {/* Analytics Tab */}
@@ -2538,7 +2539,7 @@ ${receiverAddressSection}`;
 
         {/* Completed Orders Tab */}
         <TabsContent value="completed">
-          <CompletedOrdersCalendarView token={token} />
+          <CompletedOrdersCalendarView token={token} canExport={isOwner} />
         </TabsContent>
 
         {/* Order History Tab */}

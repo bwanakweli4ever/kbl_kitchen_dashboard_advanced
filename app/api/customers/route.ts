@@ -8,6 +8,7 @@ const customerResponseCache = new Map<string, { data: any; at: number }>()
 
 
 export async function GET(request: NextRequest) {
+  let cacheKey = ""
   try {
     const authorization = request.headers.get("authorization")
 
@@ -21,7 +22,8 @@ export async function GET(request: NextRequest) {
     const limit = url.searchParams.get("limit") || "50"
     const offset = url.searchParams.get("offset") || "0"
 
-    const cacheKey = `${limit}|${offset}`
+    // The key includes the caller's token: staff must never get the owner's copy, which has contact details.
+    cacheKey = `${token}|${limit}|${offset}`
     const cached = customerResponseCache.get(cacheKey)
     if (cached && Date.now() - cached.at <= CUSTOMER_CACHE_TTL_MS) {
       return NextResponse.json(cached.data)
@@ -49,10 +51,12 @@ export async function GET(request: NextRequest) {
       } catch (e) {
         data = { customers: [], count: 0 }
       }
+      if (customerResponseCache.size >= 200) customerResponseCache.clear()
       customerResponseCache.set(cacheKey, { data, at: Date.now() })
       return NextResponse.json(data)
     } else {
-      if (cached) {
+      // An old copy helps when the backend is down, not when it refuses this person
+      if (cached && response.status >= 500) {
         return NextResponse.json(cached.data)
       }
       return NextResponse.json(
@@ -65,10 +69,6 @@ export async function GET(request: NextRequest) {
     }
   } catch (error) {
     console.error("Customers fetch error:", error)
-    const url = new URL(request.url)
-    const limit = url.searchParams.get("limit") || "50"
-    const offset = url.searchParams.get("offset") || "0"
-    const cacheKey = `${limit}|${offset}`
     const cached = customerResponseCache.get(cacheKey)
     if (cached) {
       return NextResponse.json(cached.data)

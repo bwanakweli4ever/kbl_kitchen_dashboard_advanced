@@ -43,9 +43,11 @@ interface Order {
 
 interface CompletedOrdersCalendarViewProps {
   token: string | null
+  /** The files hold customers' phone numbers, so only owners may save them */
+  canExport: boolean
 }
 
-export function DeliveredOrdersCalendarView({ token }: CompletedOrdersCalendarViewProps) {
+export function DeliveredOrdersCalendarView({ token, canExport }: CompletedOrdersCalendarViewProps) {
   const [orders, setOrders] = useState<Order[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -316,10 +318,12 @@ export function DeliveredOrdersCalendarView({ token }: CompletedOrdersCalendarVi
                 <Package className="h-3 w-3" />
                 {orders.length} orders
               </Badge>
-              <Button onClick={() => exportToCSV(orders, `all_completed_orders_${dayKey(new Date())}.csv`)} variant="outline" className="flex items-center gap-2">
-                <Download className="h-4 w-4" />
-                Export All
-              </Button>
+              {canExport && (
+                <Button onClick={() => exportToCSV(orders, `all_completed_orders_${dayKey(new Date())}.csv`)} variant="outline" className="flex items-center gap-2">
+                  <Download className="h-4 w-4" />
+                  Export All
+                </Button>
+              )}
               <Button onClick={fetchCompletedOrders} variant="outline" className="flex items-center gap-2 bg-transparent">
                 <RefreshCw className="h-4 w-4" />
                 Refresh
@@ -405,7 +409,7 @@ export function DeliveredOrdersCalendarView({ token }: CompletedOrdersCalendarVi
                       <Package className="h-3 w-3" />
                       {selectedDateOrders.length} orders
                     </Badge>
-                    {selectedDateOrders.length > 0 && (
+                    {canExport && selectedDateOrders.length > 0 && (
                       <Button
                         onClick={() =>
                           exportToCSV(selectedDateOrders, `orders_${dayKey(selectedDate)}.csv`)
@@ -523,19 +527,21 @@ export function DeliveredOrdersCalendarView({ token }: CompletedOrdersCalendarVi
                 </div>
 
                 <div className="flex gap-2">
-                  <Button
-                    onClick={() =>
-                      exportToCSV(
-                        filteredAndSortedOrders,
-                        `filtered_completed_orders_${dayKey(new Date())}.csv`,
-                      )
-                    }
-                    variant="outline"
-                    className="flex items-center gap-2"
-                  >
-                    <Download className="h-4 w-4" />
-                    Export Filtered
-                  </Button>
+                  {canExport && (
+                    <Button
+                      onClick={() =>
+                        exportToCSV(
+                          filteredAndSortedOrders,
+                          `filtered_completed_orders_${dayKey(new Date())}.csv`,
+                        )
+                      }
+                      variant="outline"
+                      className="flex items-center gap-2"
+                    >
+                      <Download className="h-4 w-4" />
+                      Export Filtered
+                    </Button>
+                  )}
 
                   <div className="flex items-center gap-2">
                     <span className="text-sm text-gray-600">From:</span>

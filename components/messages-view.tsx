@@ -25,6 +25,8 @@ interface Message {
 
 interface MessagesViewProps {
   token: string | null
+  /** The files hold customers' phone numbers, so only owners may save them */
+  canExport: boolean
 }
 
 interface MessagesResponse {
@@ -55,7 +57,7 @@ const fallbackCustomerName = (waId?: string | null) => {
   return "Unknown Customer"
 }
 
-export function MessagesView({ token }: MessagesViewProps) {
+export function MessagesView({ token, canExport }: MessagesViewProps) {
   const [messages, setMessages] = useState<Message[]>([])
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -394,10 +396,12 @@ export function MessagesView({ token }: MessagesViewProps) {
           <p className="text-gray-600">{loadedCount} of {conversationList.length} conversations loaded</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button onClick={exportToCSV} variant="outline" className="flex items-center gap-2 bg-transparent">
-            <Download className="h-4 w-4" />
-            Export CSV
-          </Button>
+          {canExport && (
+            <Button onClick={exportToCSV} variant="outline" className="flex items-center gap-2 bg-transparent">
+              <Download className="h-4 w-4" />
+              Export CSV
+            </Button>
+          )}
           <Button
             onClick={() => {
               setMessages([])
