@@ -1,7 +1,7 @@
 "use client"
 
 import { NO_PHONE_FOR_RIDER, phoneOf, SHOP_LOCATION } from "@/lib/contact";
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { User, Phone, CheckCircle, RefreshCw, Clock, Search, Package, Copy, Truck, Eye } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { Pager, pageOf } from "@/components/pager"
 import { reverseGeocode } from "@/lib/reverse-geocode"
 import { parseCoordinates } from "./delivery-map"
 
@@ -40,6 +41,8 @@ interface Order {
   delivery_comment?: string | null
 }
 
+const PER_PAGE = 25
+
 interface DeliveredOrdersViewProps {
   token: string | null
 }
@@ -55,6 +58,10 @@ export function DeliveredOrdersView({ token }: DeliveredOrdersViewProps) {
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
   const [isDetailOpen, setIsDetailOpen] = useState(false)
+  const [pageNumber, setPageNumber] = useState(1)
+  const topRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => setPageNumber(1), [searchTerm, riderFilter, dateFrom, dateTo])
 
   const copyDeliveryInfo = async (order: Order) => {
     try {
@@ -167,8 +174,8 @@ ${receiverAddressSection}`;
         return
       }
 
-      // Fetch all orders and filter for delivered ones
-      const response = await fetch("/api/orders?limit=100", {
+      // Every delivered order, so that the search and the dates find old ones too
+      const response = await fetch("/api/orders?status=delivered&limit=10000", {
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
@@ -178,13 +185,11 @@ ${receiverAddressSection}`;
       const data = await response.json()
 
       if (response.ok) {
-        // Filter for delivered orders only
-        const deliveredOrders = (data.orders || []).filter((order: Order) => order.status.toLowerCase() === "delivered")
+        const deliveredOrders: Order[] = data.orders || []
 
-        // Sort by updated_at (most recent first)
-        deliveredOrders.sort(
-          (a: Order, b: Order) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
-        )
+        // Latest delivery first, by the date the table shows
+        const deliveredAt = (order: Order) => new Date(getDeliveredAt(order) || 0).getTime()
+        deliveredOrders.sort((a, b) => deliveredAt(b) - deliveredAt(a))
 
         setOrders(deliveredOrders)
         setError(null)
@@ -282,6 +287,7 @@ ${receiverAddressSection}`;
 
     return matchesSearch && matchesRider && fromOk && toOk
   })
+  const shown = pageOf(filteredOrders, pageNumber, PER_PAGE)
 
   if (loading) {
     return (
@@ -295,7 +301,7 @@ ${receiverAddressSection}`;
   }
 
   return (
-    <div className="space-y-6">
+    <div ref={topRef} className="mb-28 scroll-mt-40 space-y-6">
       {successMessage && (
         <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-3 rounded-lg">
           {successMessage}
@@ -374,7 +380,7 @@ ${receiverAddressSection}`;
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredOrders.map((order) => {
+              {shown.items.map((order) => {
                 const spiceLevel = getSpiceLevel(order.spice_level)
                 const deliveryTime = formatDeliveryTime(getDeliveryTimeMinutes(order))
                 return (
@@ -435,6 +441,15 @@ ${receiverAddressSection}`;
           </Table>
         </div>
       )}
+
+      <Pager
+        label="Delivery pages"
+        page={shown}
+        onPage={(number) => {
+          setPageNumber(number)
+          topRef.current?.scrollIntoView({ block: "start" })
+        }}
+      />
 
       {/* Order Detail Dialog */}
       <Dialog open={isDetailOpen} onOpenChange={setIsDetailOpen}>

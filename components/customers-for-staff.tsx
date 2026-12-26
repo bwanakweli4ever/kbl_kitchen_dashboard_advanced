@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Pager, pageOf } from "@/components/pager"
 import { kitchenFetch } from "@/lib/kitchen-session"
 
 type Customer = { id: number; profile_name: string | null; total_orders: number; last_order_at: string }
@@ -31,10 +32,7 @@ export function CustomersForStaff() {
 
   const wanted = search.trim().toLowerCase()
   const found = page?.customers.filter((customer) => (customer.profile_name ?? "").toLowerCase().includes(wanted))
-  const pages = Math.max(1, Math.ceil((found?.length ?? 0) / PER_PAGE))
-  const current = Math.min(pageNumber, pages) // after a refresh there can be fewer pages
-  const start = (current - 1) * PER_PAGE
-  const shown = found?.slice(start, start + PER_PAGE)
+  const shown = pageOf(found ?? [], pageNumber, PER_PAGE)
 
   const goTo = (number: number) => {
     setPageNumber(number)
@@ -54,9 +52,9 @@ export function CustomersForStaff() {
         }} className="h-11 text-base" />
       {error && <p role="alert" className="mt-3 font-semibold text-red-700">{error}</p>}
       {!page && !error && <p className="mt-3">Loading…</p>}
-      {shown?.length === 0 && <p className="mt-3 text-[#5B675F]">No customers found.</p>}
+      {found?.length === 0 && <p className="mt-3 text-[#5B675F]">No customers found.</p>}
       <ul className="mt-2 divide-y">
-        {shown?.map((customer) => (
+        {shown.items.map((customer) => (
           <li key={customer.id} className="flex flex-wrap items-baseline gap-x-3 py-3">
             <span className="font-bold">{customer.profile_name || "No name yet"}</span>
             <span className="text-[#5B675F]">{customer.total_orders === 1 ? "1 order" : `${customer.total_orders} orders`}</span>
@@ -68,17 +66,10 @@ export function CustomersForStaff() {
           </li>
         ))}
       </ul>
-      {found && pages > 1 && (
-        <nav aria-label="Customer pages" className="mt-3 flex flex-wrap items-center gap-3 border-t pt-4">
-          <p aria-live="polite" className="text-[#5B675F]">
-            {start + 1}–{Math.min(start + PER_PAGE, found.length)} of {found.length}
-          </p>
-          <div className="ml-auto flex items-center gap-3">
-            <Button type="button" variant="outline" className="min-h-[44px]" disabled={current === 1} onClick={() => goTo(current - 1)}>Previous</Button>
-            <span className="font-semibold">Page {current} of {pages}</span>
-            <Button type="button" variant="outline" className="min-h-[44px]" disabled={current === pages} onClick={() => goTo(current + 1)}>Next</Button>
-          </div>
-        </nav>
+      {shown.pages > 1 && (
+        <div className="mt-3 border-t pt-4">
+          <Pager label="Customer pages" page={shown} onPage={goTo} />
+        </div>
       )}
     </section>
   )
