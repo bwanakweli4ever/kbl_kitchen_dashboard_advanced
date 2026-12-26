@@ -1,5 +1,6 @@
 "use client"
 
+import { dayKey } from "@/lib/time"
 import { useState, useEffect, useMemo } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -158,8 +159,9 @@ export function DeliveredOrdersCalendarView({ token }: CompletedOrdersCalendarVi
         (order.wa_id || "").includes(searchTerm) ||
         order.id.toString().includes(searchTerm)
 
-      const orderDate = new Date(order.updated_at)
-      const matchesDateRange = orderDate >= dateRange.from && orderDate <= dateRange.to
+      // Whole days, so both the first and the last day picked are included.
+      const orderDay = dayKey(new Date(order.updated_at))
+      const matchesDateRange = orderDay >= dayKey(dateRange.from) && orderDay <= dayKey(dateRange.to)
 
       return matchesSearch && matchesDateRange
     })
@@ -314,7 +316,7 @@ export function DeliveredOrdersCalendarView({ token }: CompletedOrdersCalendarVi
                 <Package className="h-3 w-3" />
                 {orders.length} orders
               </Badge>
-              <Button onClick={() => exportToCSV(orders, `all_completed_orders_${new Date().toISOString().split("T")[0]}.csv`)} variant="outline" className="flex items-center gap-2">
+              <Button onClick={() => exportToCSV(orders, `all_completed_orders_${dayKey(new Date())}.csv`)} variant="outline" className="flex items-center gap-2">
                 <Download className="h-4 w-4" />
                 Export All
               </Button>
@@ -406,7 +408,7 @@ export function DeliveredOrdersCalendarView({ token }: CompletedOrdersCalendarVi
                     {selectedDateOrders.length > 0 && (
                       <Button
                         onClick={() =>
-                          exportToCSV(selectedDateOrders, `orders_${selectedDate.toISOString().split("T")[0]}.csv`)
+                          exportToCSV(selectedDateOrders, `orders_${dayKey(selectedDate)}.csv`)
                         }
                         variant="outline"
                         size="sm"
@@ -525,7 +527,7 @@ export function DeliveredOrdersCalendarView({ token }: CompletedOrdersCalendarVi
                     onClick={() =>
                       exportToCSV(
                         filteredAndSortedOrders,
-                        `filtered_completed_orders_${new Date().toISOString().split("T")[0]}.csv`,
+                        `filtered_completed_orders_${dayKey(new Date())}.csv`,
                       )
                     }
                     variant="outline"
@@ -539,9 +541,10 @@ export function DeliveredOrdersCalendarView({ token }: CompletedOrdersCalendarVi
                     <span className="text-sm text-gray-600">From:</span>
                     <Input
                       type="date"
-                      value={dateRange.from.toISOString().split("T")[0]}
+                      value={dayKey(dateRange.from)}
                       onChange={(e) => {
-                        setDateRange((prev) => ({ ...prev, from: new Date(e.target.value) }))
+                        if (!e.target.value) return
+                        setDateRange((prev) => ({ ...prev, from: new Date(`${e.target.value}T00:00:00`) }))
                         setCurrentPage(1)
                       }}
                       className="w-40"
@@ -551,9 +554,10 @@ export function DeliveredOrdersCalendarView({ token }: CompletedOrdersCalendarVi
                     <span className="text-sm text-gray-600">To:</span>
                     <Input
                       type="date"
-                      value={dateRange.to.toISOString().split("T")[0]}
+                      value={dayKey(dateRange.to)}
                       onChange={(e) => {
-                        setDateRange((prev) => ({ ...prev, to: new Date(e.target.value) }))
+                        if (!e.target.value) return
+                        setDateRange((prev) => ({ ...prev, to: new Date(`${e.target.value}T00:00:00`) }))
                         setCurrentPage(1)
                       }}
                       className="w-40"

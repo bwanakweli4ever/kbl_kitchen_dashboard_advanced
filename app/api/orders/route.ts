@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { config } from "@/lib/config"
+import { withUtcTimes } from "@/lib/time"
 
 // Force Node.js runtime to allow setInterval and other Node APIs
 export const runtime = "nodejs"
@@ -101,7 +102,7 @@ export async function GET(request: NextRequest) {
         total_count: data.total_count || data.count || 0,
       }
 
-      return NextResponse.json(responseData)
+      return NextResponse.json(withUtcTimes(responseData))
     } else {
       if (response.status === 401 || response.status === 403) {
         return NextResponse.json({ error: "Please sign in again" }, { status: 401 })

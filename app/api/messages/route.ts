@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { config } from "@/lib/config"
+import { withUtcTimes } from "@/lib/time"
 
 const API_BASE_URL = process.env.WHATSAPP_API_URL || config.api.baseUrl
 // Just long enough to share one answer between requests made at the same moment. This was two
@@ -184,7 +185,7 @@ export async function GET(request: NextRequest) {
         // endpoint that is slow and unrelated to conversation summaries.
         const whatsappMessages = includeWhatsapp ? await fetchRecentWhatsapp(token, limit) : null
         const summaryData = {
-          messages: [...appChatMessages, ...(whatsappMessages || [])],
+          messages: withUtcTimes([...appChatMessages, ...(whatsappMessages || [])]),
           app_ok: summaryConversationFetchSucceeded,
           whatsapp_ok: whatsappMessages !== null,
           count: appChatMessages.length,
@@ -298,12 +299,13 @@ export async function GET(request: NextRequest) {
         }
       }
 
+      responseData = withUtcTimes(responseData)
       rememberResponse(cacheKey, responseData)
       return NextResponse.json(responseData)
     } else {
       if (appChatMessages.length > 0) {
         const fallbackData = {
-          messages: appChatMessages,
+          messages: withUtcTimes(appChatMessages),
           count: appChatMessages.length,
           total_count: appChatMessages.length,
           limit: Number(limit),

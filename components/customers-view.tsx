@@ -49,7 +49,7 @@ export function CustomersView({ token }: CustomersViewProps) {
           profile_name: customer.profile_name || "Unknown Customer",
           total_orders: customer.total_orders || 0,
           total_spent: customer.total_spent || 0,
-          last_order_date: customer.last_order_date || new Date().toISOString(),
+          last_order_date: customer.last_order_at || customer.last_order_date || null,
           favorite_size: customer.favorite_size || null,
           favorite_ingredients: customer.favorite_ingredients || [],
         }))

@@ -14,36 +14,23 @@ function Calendar({ className, classNames, showOutsideDays = true, ...props }: C
       showOutsideDays={showOutsideDays}
       className={cn("p-3 border rounded-lg bg-white", className)}
       classNames={{
-        months: "flex flex-col sm:flex-row space-y-4 sm:space-x-4 sm:space-y-0",
-        month: "space-y-4",
-        caption: "flex justify-center pt-1 relative items-center border-b pb-2 mb-2",
-        caption_label: "text-sm font-medium",
-        nav: "space-x-1 flex items-center",
-        nav_button: cn(
-          buttonVariants({ variant: "outline" }),
-          "h-6 w-6 bg-transparent p-0 opacity-50 hover:opacity-100 border",
-        ),
-        nav_button_previous: "absolute left-1",
-        nav_button_next: "absolute right-1",
-        table: "w-full border-collapse border border-gray-200 rounded",
-        head_row: "flex border-b border-gray-200",
-        head_cell:
-          "text-muted-foreground w-8 h-8 font-normal text-[0.75rem] border-r border-gray-200 last:border-r-0 flex items-center justify-center bg-gray-50",
-        row: "flex w-full border-b border-gray-200 last:border-b-0",
-        cell: "h-8 w-8 text-center text-xs p-0 relative border-r border-gray-200 last:border-r-0 [&:has([aria-selected].day-range-end)]:rounded-r-md [&:has([aria-selected].day-outside)]:bg-accent/50 [&:has([aria-selected])]:bg-accent first:[&:has([aria-selected])]:rounded-l-md last:[&:has([aria-selected])]:rounded-r-md focus-within:relative focus-within:z-20",
-        day: cn(
-          buttonVariants({ variant: "ghost" }),
-          "h-8 w-8 p-0 font-normal aria-selected:opacity-100 text-xs hover:bg-gray-100",
-        ),
-        day_range_end: "day-range-end",
-        day_selected:
-          "bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground focus:bg-primary focus:text-primary-foreground",
-        day_today: "bg-accent text-accent-foreground font-bold border border-blue-300",
-        day_outside:
-          "day-outside text-muted-foreground opacity-50 aria-selected:bg-accent/50 aria-selected:text-muted-foreground aria-selected:opacity-30",
-        day_disabled: "text-muted-foreground opacity-50",
-        day_range_middle: "aria-selected:bg-accent aria-selected:text-accent-foreground",
-        day_hidden: "invisible",
+        // Class names of react-day-picker v9.
+        months: "relative",
+        month: "space-y-3",
+        month_caption: "flex h-11 items-center justify-center",
+        caption_label: "text-base font-bold",
+        nav: "absolute inset-x-0 top-0 flex h-11 items-center justify-between",
+        button_previous: cn(buttonVariants({ variant: "outline" }), "h-11 w-11 bg-white p-0"),
+        button_next: cn(buttonVariants({ variant: "outline" }), "h-11 w-11 bg-white p-0"),
+        month_grid: "w-full table-fixed border-separate border-spacing-1",
+        weekday: "h-8 text-center text-xs font-semibold text-gray-600",
+        day: "rounded-md p-0 text-center text-sm",
+        day_button: "h-10 w-full rounded-md hover:bg-black/5",
+        selected: "outline outline-2 outline-green-700",
+        today: "font-extrabold underline underline-offset-4",
+        outside: "opacity-40",
+        disabled: "opacity-40",
+        hidden: "invisible",
         ...classNames,
       }}
       {...props}

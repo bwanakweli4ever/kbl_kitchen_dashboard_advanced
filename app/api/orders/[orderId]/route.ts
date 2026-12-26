@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { config } from "@/lib/config"
+import { withUtcTimes } from "@/lib/time"
 
 export const runtime = "nodejs"
 
@@ -55,7 +56,7 @@ export async function GET(
     const couponRedeemStatus = extractMeta("coupon_redeem_status")
 
     return NextResponse.json({
-      ...data,
+      ...withUtcTimes(data),
       coupon_code: couponCode,
       coupon_discount_amount: Number.isFinite(couponDiscount) ? couponDiscount : null,
       coupon_redeem_status: couponRedeemStatus,

@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { config } from "@/lib/config"
+import { withUtcTimes } from "@/lib/time"
 
 const API_BASE_URL = process.env.WHATSAPP_API_URL || config.api.baseUrl
 const CUSTOMER_CACHE_TTL_MS = 2 * 60 * 1000
@@ -44,7 +45,7 @@ export async function GET(request: NextRequest) {
     if (response.ok) {
       let data
       try {
-        data = JSON.parse(responseText)
+        data = withUtcTimes(JSON.parse(responseText))
       } catch (e) {
         data = { customers: [], count: 0 }
       }
