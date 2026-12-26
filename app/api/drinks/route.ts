@@ -64,3 +64,18 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: msg }, { status: isTimeout ? 504 : 500 })
   }
 }
+
+// POST /api/drinks
+export async function POST(request: NextRequest) {
+  const authorization = request.headers.get("authorization")
+  if (!authorization) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+
+  try {
+    const upstream = await proxyToBackend("POST", "/api/drinks", authorization, await request.json())
+    return await forwardUpstream(upstream)
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err)
+    const isTimeout = err instanceof Error && err.name === "TimeoutError"
+    return NextResponse.json({ error: msg }, { status: isTimeout ? 504 : 500 })
+  }
+}

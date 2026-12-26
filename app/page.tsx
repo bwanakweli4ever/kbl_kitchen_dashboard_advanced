@@ -18,6 +18,7 @@ import {
 import {
   CalendarDays,
   PlusCircle,
+  CupSoda,
   LayoutGrid,
   Menu,
   MapPin,
@@ -53,6 +54,7 @@ import { OrdersChart } from "../components/orders-chart";
 import { ProductsManagement } from "../components/products-management";
 import { AppConfigManagement } from "../components/app-config-management";
 import { AddonsManagement } from "../components/addons-management";
+import { DrinksManagement } from "../components/drinks-management";
 import { CombosManagement } from "../components/combos-management";
 import { useNotifications } from "../hooks/use-notifications";
 import { useRealTimeOrders, type Order } from "../hooks/use-real-time-orders";
@@ -1798,6 +1800,7 @@ ${receiverAddressSection}`;
       items: [
         { value: "products", label: "Menu items", icon: Utensils, badge: 0 },
         { value: "addons", label: "Add-ons & extras", icon: PlusCircle, badge: 0 },
+        { value: "drinks", label: "Drinks", icon: CupSoda, badge: 0 },
         { value: "combos", label: "Combo deals", icon: Package, badge: 0 },
       ],
     },
@@ -2334,6 +2337,11 @@ ${receiverAddressSection}`;
         {/* Addons Tab */}
         <TabsContent value="addons">
           <AddonsManagement token={token} />
+        </TabsContent>
+
+        {/* Drinks Tab */}
+        <TabsContent value="drinks">
+          <DrinksManagement token={token} />
         </TabsContent>
 
         {/* Combos Tab */}
