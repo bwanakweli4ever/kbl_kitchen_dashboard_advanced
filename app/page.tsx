@@ -47,6 +47,8 @@ import {
   ShieldCheck,
   Lock,
   Megaphone,
+  PartyPopper,
+  UserCog,
   Star,
 } from "lucide-react";
 import { MessagesView } from "../components/messages-view";
@@ -65,6 +67,10 @@ import { useFcm } from "../hooks/use-fcm";
 import { useRealTimeOrders, type Order } from "../hooks/use-real-time-orders";
 import { ArrivalAlert } from "../components/arrival-alert";
 import { SendNotification } from "../components/send-notification";
+import { StaffAccounts } from "../components/staff-accounts";
+import { AppSignups } from "../components/app-signups";
+import { SignupCelebration } from "../components/signup-celebration";
+import { kitchenFetch, saveKitchenToken, type KitchenUser } from "@/lib/kitchen-session";
 import { CustomerFeedback } from "../components/customer-feedback";
 import { useMessageWatcher, type IncomingMessage } from "../hooks/use-message-watcher";
 import { AlertsPanel, AlertControls, type KitchenAlert } from "../components/alerts-panel";
@@ -102,7 +108,13 @@ export default function KitchenDashboard() {
   const NEW_ORDER_RING_REPEAT_MS = 4000;
 
   const [apiKey, setApiKey] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [useApiKey, setUseApiKey] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
+  // Who is signed in. Until the backend has said so, only the pages for everyone are shown.
+  const [user, setUser] = useState<KitchenUser | null>(null);
+  const isOwner = user?.role === "owner";
   const [token, setToken] = useState<string | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [activeTab, setActiveTab] = useState("orders");
@@ -324,7 +336,10 @@ export default function KitchenDashboard() {
     localStorage.removeItem("kitchen_token_timestamp");
     setToken(null);
     setIsAuthenticated(false);
+    setUser(null);
+    setActiveTab("orders");
     setApiKey("");
+    setPassword("");
     setUpdatingOrders(new Set());
     setExpandedOrders(new Set());
     setShowMultipleItems(new Set());
@@ -333,6 +348,30 @@ export default function KitchenDashboard() {
     setRingingOrderIds([]);
     setChatWidgetState(null);
   }, []);
+
+  // Ask who is signed in, again every few minutes in case an owner changed the account.
+  useEffect(() => {
+    if (!token || !isAuthenticated) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const ask = async () => {
+      let again = 5 * 60 * 1000;
+      try {
+        const me = await kitchenFetch<KitchenUser>("/api/auth/staff/me");
+        if (!stopped) setUser(me);
+      } catch (e) {
+        if (stopped) return;
+        if ((e as { status?: number }).status === 401) return handleLogout();
+        again = 10 * 1000;
+      }
+      if (!stopped) timer = setTimeout(ask, again);
+    };
+    void ask();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [token, isAuthenticated, handleLogout]);
 
   const handleManualRefresh = async () => {
     setRefreshSuccess(false);
@@ -477,6 +516,18 @@ export default function KitchenDashboard() {
       setLoading(true);
       setError(null);
 
+      if (!useApiKey) {
+        const session = await kitchenFetch<{ access_token: string }>("/api/auth/staff/login", {
+          method: "POST",
+          body: { username, password },
+        });
+        saveKitchenToken(session.access_token);
+        setToken(session.access_token);
+        setIsAuthenticated(true);
+        setPassword("");
+        return;
+      }
+
       if (!apiKey.trim()) {
         setError("Please enter an API key");
         setLoading(false);
@@ -521,7 +572,8 @@ export default function KitchenDashboard() {
         setError(errorMessage);
       }
     } catch (err) {
-      setError("Network error - check your connection and API URL");
+      const answered = (err as { status?: number }).status;
+      setError(answered ? (err as Error).message : "Network error. Check your connection and try again.");
     } finally {
       setLoading(false);
     }
@@ -1649,42 +1701,72 @@ ${receiverAddressSection}`;
 
                 <div className="space-y-1.5">
                   <h2 className="text-5xl font-extrabold tracking-tight text-slate-800">Welcome Back!</h2>
-                  <p className="text-base text-slate-500">Sign in with your API key to manage orders securely.</p>
+                  <p className="text-base text-slate-500">Sign in to manage orders.</p>
                 </div>
               </div>
             </CardHeader>
 
             <CardContent className="space-y-5 px-10 pb-9 pt-3">
-              <div className="space-y-2.5">
-                <label htmlFor="api-key" className="text-lg font-semibold text-slate-700">API Key</label>
-                <div className="relative">
-                  <KeyRound className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-emerald-600" />
-                  <Input
-                    id="api-key"
-                    type={showApiKey ? "text" : "password"}
-                    placeholder="........................"
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    onKeyDown={(e) => e.key === "Enter" && handleLogin()}
-                    className="h-14 rounded-2xl border-2 border-emerald-100 bg-white pl-12 pr-14 text-[17px] tracking-wide text-slate-700 placeholder:text-slate-400 focus-visible:border-emerald-400 focus-visible:ring-emerald-300/35"
-                    disabled={loading}
-                    autoComplete="current-password"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowApiKey((v) => !v)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-500 transition-colors hover:bg-emerald-50 hover:text-emerald-700"
-                    aria-label={showApiKey ? "Hide API key" : "Show API key"}
-                    disabled={loading}
-                  >
-                    {showApiKey ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                  </button>
+              {useApiKey ? (
+                <div className="space-y-2.5">
+                  <label htmlFor="api-key" className="text-lg font-semibold text-slate-700">API Key</label>
+                  <div className="relative">
+                    <KeyRound className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-emerald-600" />
+                    <Input
+                      id="api-key"
+                      type={showApiKey ? "text" : "password"}
+                      placeholder="........................"
+                      value={apiKey}
+                      onChange={(e) => setApiKey(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && handleLogin()}
+                      className="h-14 rounded-2xl border-2 border-emerald-100 bg-white pl-12 pr-14 text-[17px] tracking-wide text-slate-700 placeholder:text-slate-400 focus-visible:border-emerald-400 focus-visible:ring-emerald-300/35"
+                      disabled={loading}
+                      autoComplete="current-password"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowApiKey((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-500 transition-colors hover:bg-emerald-50 hover:text-emerald-700"
+                      aria-label={showApiKey ? "Hide API key" : "Show API key"}
+                      disabled={loading}
+                    >
+                      {showApiKey ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+                    </button>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <>
+                  <label className="block space-y-2.5 text-lg font-semibold text-slate-700">
+                    <span>Username</span>
+                    <Input
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && handleLogin()}
+                      autoCapitalize="none"
+                      autoComplete="username"
+                      spellCheck={false}
+                      disabled={loading}
+                      className="h-14 rounded-2xl border-2 border-emerald-100 bg-white px-4 text-[17px] text-slate-700 focus-visible:border-emerald-400 focus-visible:ring-emerald-300/35"
+                    />
+                  </label>
+                  <label className="block space-y-2.5 text-lg font-semibold text-slate-700">
+                    <span>Password</span>
+                    <Input
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && handleLogin()}
+                      autoComplete="current-password"
+                      disabled={loading}
+                      className="h-14 rounded-2xl border-2 border-emerald-100 bg-white px-4 text-[17px] text-slate-700 focus-visible:border-emerald-400 focus-visible:ring-emerald-300/35"
+                    />
+                  </label>
+                </>
+              )}
 
               <Button
                 onClick={handleLogin}
-                disabled={loading || !apiKey.trim()}
+                disabled={loading || (useApiKey ? !apiKey.trim() : !username.trim() || !password)}
                 className="h-14 w-full rounded-2xl bg-gradient-to-r from-emerald-500 via-emerald-600 to-emerald-700 text-xl font-bold text-white shadow-[0_14px_25px_-16px_rgba(22,163,74,0.85)] transition-all hover:brightness-105 disabled:pointer-events-none disabled:opacity-60"
               >
                 {loading ? (
@@ -1714,11 +1796,16 @@ ${receiverAddressSection}`;
                 </div>
               )}
 
-              <div className="flex items-center gap-4 pt-1">
-                <div className="h-px flex-1 bg-slate-200" />
-                <span className="text-sm text-slate-400">or</span>
-                <div className="h-px flex-1 bg-slate-200" />
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setUseApiKey((current) => !current);
+                  setError(null);
+                }}
+                className="mx-auto block min-h-[44px] text-sm font-semibold text-emerald-700 underline"
+              >
+                {useApiKey ? "Sign in with a username" : "Use the kitchen API key instead"}
+              </button>
 
               <div className="grid grid-cols-3 gap-2 text-center text-[13px] text-slate-500">
                 <div className="flex items-center justify-center gap-1.5">
@@ -1745,6 +1832,7 @@ ${receiverAddressSection}`;
 
   const handleTabChange = (newTab: string) => {
     setActiveTab(newTab);
+    window.scrollTo({ top: 0 });
     // Opening the Messages screen means the message alerts have been seen.
     if (newTab === "messages") setAlerts((prev) => prev.filter((alert) => alert.kind !== "message"));
   };
@@ -1826,6 +1914,9 @@ ${receiverAddressSection}`;
   ];
 
   // ---- Side menu: every screen, grouped and labelled ----
+  const OWNER_ONLY_PAGES = new Set([
+    "customers", "announce", "feedback", "signups", "analytics", "products", "addons", "drinks", "combos", "config", "accounts",
+  ]);
   const NAV_GROUPS = [
     {
       title: "Kitchen — now",
@@ -1840,6 +1931,7 @@ ${receiverAddressSection}`;
         { value: "completed", label: "Completed (calendar)", icon: CalendarDays, badge: 0 },
         { value: "history", label: "Delivery history", icon: Clock, badge: 0 },
         { value: "customers", label: "Customers", icon: Users, badge: 0 },
+        { value: "signups", label: "New app users", icon: PartyPopper, badge: 0 },
         { value: "announce", label: "Send notification", icon: Megaphone, badge: 0 },
         { value: "feedback", label: "Customer feedback", icon: Star, badge: 0 },
         { value: "analytics", label: "Sales reports", icon: BarChart3, badge: 0 },
@@ -1856,9 +1948,16 @@ ${receiverAddressSection}`;
     },
     {
       title: "Settings",
-      items: [{ value: "config", label: "Shop settings", icon: Settings, badge: 0 }],
+      items: [
+        { value: "config", label: "Shop settings", icon: Settings, badge: 0 },
+        { value: "accounts", label: "Staff accounts", icon: UserCog, badge: 0 },
+      ],
     },
-  ];
+  ]
+    .map((group) => ({ ...group, items: group.items.filter((item) => isOwner || !OWNER_ONLY_PAGES.has(item.value)) }))
+    .filter((group) => group.items.length > 0);
+  // Also covers an owner who becomes staff while such a page is open.
+  const shownTab = !isOwner && OWNER_ONLY_PAGES.has(activeTab) ? "orders" : activeTab;
 
   // The dishes, add-ons and drinks of an order as short lines for its card.
   const cardItemsOf = (order: Order): CardItem[] => {
@@ -2203,18 +2302,20 @@ ${receiverAddressSection}`;
           <DropdownMenu>
             <DropdownMenuTrigger className={topButton} title="Account and sign out">
               <UserCircle2 className="h-[18px] w-[18px]" aria-hidden="true" />
-              Manager
+              {user?.name || "Kitchen"}
               <ChevronDown className="h-4 w-4" aria-hidden="true" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-60 rounded-xl p-2">
-              <DropdownMenuItem className="min-h-[48px] text-[15px] font-semibold" onSelect={() => handleTabChange("config")}>
-                Shop settings
-              </DropdownMenuItem>
+              {isOwner && (
+                <DropdownMenuItem className="min-h-[48px] text-[15px] font-semibold" onSelect={() => handleTabChange("config")}>
+                  Shop settings
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 className="min-h-[48px] text-[15px] font-semibold text-red-700 focus:text-red-700"
                 onSelect={() => {
                   const ok = window.confirm(
-                    "Sign out of the kitchen dashboard?\n\nNew orders won't ring on this device until someone signs in again with the API key."
+                    "Sign out of the kitchen dashboard?\n\nNew orders won't ring on this device until someone signs in again."
                   );
                   if (ok) handleLogout();
                 }}
@@ -2254,7 +2355,7 @@ ${receiverAddressSection}`;
       )}
 
       {/* Main area: labelled side menu + the selected screen */}
-      <Tabs value={activeTab} onValueChange={handleTabChange} className="flex w-full flex-1 flex-col">
+      <Tabs value={shownTab} onValueChange={handleTabChange} className="flex w-full flex-1 flex-col">
         <div className="flex flex-1 flex-col items-stretch md:flex-row">
           <nav
             aria-label="Main"
@@ -2265,7 +2366,7 @@ ${receiverAddressSection}`;
                 <div className="px-3 pb-1 pt-2 text-xs font-bold uppercase tracking-wider text-[#5B675F]">{group.title}</div>
                 {group.items.map((item) => {
                   const Icon = item.icon;
-                  const active = activeTab === item.value;
+                  const active = shownTab === item.value;
                   return (
                     <button
                       key={item.value}
@@ -2293,6 +2394,7 @@ ${receiverAddressSection}`;
             ))}
           </nav>
 
+          <SignupCelebration />
           <ArrivalAlert
             orders={orders}
             soundEnabled={soundEnabled}
@@ -2410,6 +2512,14 @@ ${receiverAddressSection}`;
 
         <TabsContent value="feedback">
           <CustomerFeedback />
+        </TabsContent>
+
+        <TabsContent value="signups">
+          <AppSignups />
+        </TabsContent>
+
+        <TabsContent value="accounts">
+          <StaffAccounts myId={user?.id ?? null} onSignedOut={handleLogout} />
         </TabsContent>
 
         {/* Combos Tab */}

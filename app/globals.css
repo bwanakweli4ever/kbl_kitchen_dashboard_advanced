@@ -154,3 +154,18 @@ body {
     }
   }
 }
+
+/* A new app user signed up (components/signup-celebration.tsx) */
+@keyframes signup-card { from { transform: translateY(-40px) scale(0.8); opacity: 0; } 60% { transform: translateY(6px) scale(1.04); opacity: 1; } }
+@keyframes signup-emoji { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-16deg) scale(1.15); } 75% { transform: rotate(16deg) scale(1.15); } }
+@keyframes signup-confetti {
+  from { transform: translate(0, 0) rotate(0); opacity: 1; }
+  60% { transform: translate(var(--x), var(--y)) rotate(calc(var(--turn) / 2)); opacity: 1; }
+  to { transform: translate(var(--x), calc(var(--y) + 160px)) rotate(var(--turn)); opacity: 0; }
+}
+.signup-confetti { position: absolute; left: 50%; top: 50%; width: 9px; height: 14px; border-radius: 2px; opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .signup-card { animation: signup-card 0.55s ease-out; }
+  .signup-emoji { animation: signup-emoji 0.7s ease-in-out 3; }
+  .signup-confetti { animation: signup-confetti 2.4s cubic-bezier(0.2, 0.7, 0.4, 1); }
+}

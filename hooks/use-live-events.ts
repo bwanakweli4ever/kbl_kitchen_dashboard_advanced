@@ -6,6 +6,9 @@ import { useEffect, useRef, useState } from "react"
 // so open chat windows and the Messages screen can reload immediately.
 export const MESSAGE_CHANGED_EVENT = "kbl:message-changed"
 
+// Fired on window when someone signed up in the app, and when the live connection comes back.
+export const SIGNUP_EVENT = "kbl:signup"
+
 type LiveEventsOptions = {
   token: string | null
   isActive: boolean
@@ -33,12 +36,14 @@ function parseSseChunk(
     }
 
     // Only these come from the backend itself; the proxy's "stream_retry" does not count.
-    if (["connected", "heartbeat", "order_changed", "message_changed"].includes(eventName)) onAlive?.()
+    if (["connected", "heartbeat", "order_changed", "message_changed", "signup"].includes(eventName)) onAlive?.()
 
     if (eventName === "order_changed") {
       onOrderChanged?.()
     } else if (eventName === "message_changed") {
       onMessageChanged?.()
+    } else if (eventName === "signup") {
+      window.dispatchEvent(new Event(SIGNUP_EVENT))
     }
   }
 }
@@ -114,6 +119,7 @@ export function useLiveEvents({ token, isActive, onOrderChanged, onMessageChange
         // Catch up on anything that changed while the stream was down.
         onOrderChangedRef.current?.()
         onMessageChangedRef.current?.()
+        window.dispatchEvent(new Event(SIGNUP_EVENT))
       }
 
       try {
