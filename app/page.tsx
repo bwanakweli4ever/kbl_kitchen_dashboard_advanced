@@ -2336,7 +2336,7 @@ ${receiverAddressSection}`;
           className="flex min-h-[56px] w-full items-center justify-center gap-3 bg-orange-700 px-4 py-2 text-center text-base font-bold text-white hover:bg-orange-800"
         >
           <Bell className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
-          Alert sound is waiting. Tap here to turn it on.
+          This screen is silent until you tap it. Tap here so new orders ring.
         </button>
       )}
       {!soundEnabled && (
