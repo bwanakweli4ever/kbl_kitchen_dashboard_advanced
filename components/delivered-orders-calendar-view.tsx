@@ -26,8 +26,10 @@ import { cn } from "@/lib/utils"
 
 interface Order {
   id: number
-  wa_id: string
-  profile_name: string
+  wa_id: string | null
+  profile_name: string | null
+  /** True for staff on finished orders: the server left out the phone, email and address */
+  contact_hidden?: boolean
   size: string
   quantity: number
   ingredients: string[]
@@ -482,7 +484,7 @@ export function DeliveredOrdersCalendarView({ token, canExport }: CompletedOrder
                           </div>
                           <div className="grid grid-cols-2 gap-2 text-sm">
                             <div>
-                              <span className="text-gray-600">Customer:</span> {order.profile_name}
+                              <span className="text-gray-600">Customer:</span> {order.profile_name || "No name"}
                             </div>
                             <div>
                               <span className="text-gray-600">Size:</span> {order.size} × {order.quantity}
@@ -516,7 +518,7 @@ export function DeliveredOrdersCalendarView({ token, canExport }: CompletedOrder
                 <div className="flex-1 relative">
                   <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
                   <Input
-                    placeholder="Search by order ID, customer name, or phone..."
+                    placeholder={orders.some((order) => order.contact_hidden) ? "Search by order ID or customer name..." : "Search by order ID, customer name, or phone..."}
                     value={searchTerm}
                     onChange={(e) => {
                       setSearchTerm(e.target.value)
@@ -638,11 +640,13 @@ export function DeliveredOrdersCalendarView({ token, canExport }: CompletedOrder
                         </TableCell>
                         <TableCell>
                           <div>
-                            <div className="font-medium">{order.profile_name}</div>
-                            <div className="text-sm text-gray-500 flex items-center gap-1">
-                              <Phone className="h-3 w-3" />
-                              {order.wa_id}
-                            </div>
+                            <div className="font-medium">{order.profile_name || "No name"}</div>
+                            {order.wa_id && (
+                              <div className="text-sm text-gray-500 flex items-center gap-1">
+                                <Phone className="h-3 w-3" />
+                                {order.wa_id}
+                              </div>
+                            )}
                           </div>
                         </TableCell>
                         <TableCell>

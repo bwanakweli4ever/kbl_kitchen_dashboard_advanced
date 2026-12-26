@@ -16,8 +16,10 @@ import { parseCoordinates } from "./delivery-map"
 
 interface Order {
   id: number
-  wa_id: string
-  profile_name: string
+  wa_id: string | null
+  profile_name: string | null
+  /** True for staff on finished orders: the server left out the phone, email and address */
+  contact_hidden?: boolean
   size: string
   quantity: number
   ingredients: string[]
@@ -329,7 +331,7 @@ ${receiverAddressSection}`;
         <div className="relative">
           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
           <Input
-            placeholder="Search by order ID, customer, phone..."
+            placeholder={orders.some((order) => order.contact_hidden) ? "Search by order ID, customer or rider..." : "Search by order ID, customer, phone..."}
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="pl-10"
@@ -387,8 +389,8 @@ ${receiverAddressSection}`;
                   <TableRow key={order.id}>
                     <TableCell className="font-semibold">#{order.id}</TableCell>
                     <TableCell>
-                      <div className="text-sm font-medium text-gray-800">{order.profile_name || "Unknown"}</div>
-                      <div className="text-xs text-gray-500">{order.wa_id}</div>
+                      <div className="text-sm font-medium text-gray-800">{order.profile_name || "No name"}</div>
+                      {order.wa_id && <div className="text-xs text-gray-500">{order.wa_id}</div>}
                     </TableCell>
                     <TableCell className="text-sm">{getOrderSummary(order)}</TableCell>
                     <TableCell>
@@ -424,14 +426,16 @@ ${receiverAddressSection}`;
                           <Eye className="h-4 w-4" />
                           Details
                         </Button>
-                        <Button
-                          size="sm"
-                          className="flex items-center gap-1 bg-brand hover:bg-brand-dark"
-                          onClick={() => copyDeliveryInfo(order)}
-                        >
-                          <Copy size={14} />
-                          Copy
-                        </Button>
+                        {!order.contact_hidden && (
+                          <Button
+                            size="sm"
+                            className="flex items-center gap-1 bg-brand hover:bg-brand-dark"
+                            onClick={() => copyDeliveryInfo(order)}
+                          >
+                            <Copy size={14} />
+                            Copy
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -463,8 +467,8 @@ ${receiverAddressSection}`;
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="bg-gray-50 p-3 rounded-lg">
                   <div className="text-xs text-gray-500 mb-1">Customer</div>
-                  <div className="font-semibold text-gray-800">{selectedOrder.profile_name}</div>
-                  <div className="text-sm text-gray-600">{selectedOrder.wa_id}</div>
+                  <div className="font-semibold text-gray-800">{selectedOrder.profile_name || "No name"}</div>
+                  {selectedOrder.wa_id && <div className="text-sm text-gray-600">{selectedOrder.wa_id}</div>}
                 </div>
                 <div className="bg-gray-50 p-3 rounded-lg">
                   <div className="text-xs text-gray-500 mb-1">Order</div>
