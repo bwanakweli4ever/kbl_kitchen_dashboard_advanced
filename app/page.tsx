@@ -46,7 +46,8 @@ import {
   KeyRound,
   ShieldCheck,
   Lock,
-  Megaphone
+  Megaphone,
+  Star,
 } from "lucide-react";
 import { MessagesView } from "../components/messages-view";
 import { OrderStatusDialog } from "../components/order-status-dialog";
@@ -64,6 +65,7 @@ import { useFcm } from "../hooks/use-fcm";
 import { useRealTimeOrders, type Order } from "../hooks/use-real-time-orders";
 import { ArrivalAlert } from "../components/arrival-alert";
 import { SendNotification } from "../components/send-notification";
+import { CustomerFeedback } from "../components/customer-feedback";
 import { useMessageWatcher, type IncomingMessage } from "../hooks/use-message-watcher";
 import { AlertsPanel, AlertControls, type KitchenAlert } from "../components/alerts-panel";
 import { LiveStatus } from "../components/live-status";
@@ -1839,6 +1841,7 @@ ${receiverAddressSection}`;
         { value: "history", label: "Delivery history", icon: Clock, badge: 0 },
         { value: "customers", label: "Customers", icon: Users, badge: 0 },
         { value: "announce", label: "Send notification", icon: Megaphone, badge: 0 },
+        { value: "feedback", label: "Customer feedback", icon: Star, badge: 0 },
         { value: "analytics", label: "Sales reports", icon: BarChart3, badge: 0 },
       ],
     },
@@ -2403,6 +2406,10 @@ ${receiverAddressSection}`;
 
         <TabsContent value="announce">
           <SendNotification />
+        </TabsContent>
+
+        <TabsContent value="feedback">
+          <CustomerFeedback />
         </TabsContent>
 
         {/* Combos Tab */}
