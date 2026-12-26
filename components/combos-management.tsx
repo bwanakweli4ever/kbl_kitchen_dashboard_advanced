@@ -432,7 +432,7 @@ export function CombosManagement({ token }: CombosManagementProps) {
             Bundle presets + add-ons into dynamic meal deals (e.g. Taco + Drink + Chips)
           </p>
         </div>
-        <Button onClick={openCreate} className="bg-orange-500 hover:bg-orange-600 text-white gap-2">
+        <Button onClick={openCreate} className="bg-brand hover:bg-brand-dark text-white gap-2">
           <Plus className="h-4 w-4" /> New Combo
         </Button>
       </div>
@@ -793,7 +793,7 @@ export function CombosManagement({ token }: CombosManagementProps) {
             <Button
               onClick={handleSave}
               disabled={saving}
-              className="bg-orange-500 hover:bg-orange-600 text-white"
+              className="bg-brand hover:bg-brand-dark text-white"
             >
               {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
               {editingCombo ? "Save Changes" : "Create Combo"}

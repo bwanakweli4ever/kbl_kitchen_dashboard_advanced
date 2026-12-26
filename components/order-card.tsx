@@ -163,7 +163,7 @@ export function OrderCard({
         <span className="text-sm font-semibold text-[#4A5A50]" title={new Date(order.created_at).toLocaleString()}>
           {ago}
         </span>
-        <span className="ml-auto text-lg font-extrabold text-green-700">{total}</span>
+        <span className="ml-auto text-lg font-extrabold text-brand">{total}</span>
       </div>
       {discountNote && <div className="-mt-2 text-right text-[13px] text-[#4A5A50]">{discountNote}</div>}
       {priceWarning && (
@@ -297,7 +297,7 @@ export function OrderCard({
         {!paid && (
           <button
             type="button"
-            className={`${smallButton} !border-violet-300 !text-purple-800`}
+            className={`${smallButton} !border-brand !text-brand`}
             disabled={busy}
             onClick={onMarkPaid}
           >

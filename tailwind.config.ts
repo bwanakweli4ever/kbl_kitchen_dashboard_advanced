@@ -21,6 +21,8 @@ const config: Config = {
   				DEFAULT: 'hsl(var(--popover))',
   				foreground: 'hsl(var(--popover-foreground))'
   			},
+  			// The greens of kblbites.com
+  			brand: { DEFAULT: '#1b6545', dark: '#12392b' },
   			primary: {
   				DEFAULT: 'hsl(var(--primary))',
   				foreground: 'hsl(var(--primary-foreground))'

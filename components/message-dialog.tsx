@@ -118,7 +118,7 @@ export function MessageDialog({ customerName, phoneNumber, token, onMessageSent 
             <Button
               onClick={sendMessage}
               disabled={!message.trim() || sending}
-              className="flex-1 bg-green-500 hover:bg-green-600"
+              className="flex-1 bg-brand hover:bg-brand-dark"
             >
               {sending ? (
                 <>

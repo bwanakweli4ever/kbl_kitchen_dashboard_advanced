@@ -421,7 +421,7 @@ ${receiverAddressSection}`;
                         </Button>
                         <Button
                           size="sm"
-                          className="flex items-center gap-1 bg-green-600 hover:bg-green-700"
+                          className="flex items-center gap-1 bg-brand hover:bg-brand-dark"
                           onClick={() => copyDeliveryInfo(order)}
                         >
                           <Copy size={14} />

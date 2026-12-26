@@ -33,7 +33,7 @@ export function AlertControls({ controls }: { controls: AlertSoundControls }) {
           <Switch
             checked={soundEnabled}
             onCheckedChange={setSoundEnabled}
-            className="data-[state=checked]:bg-green-700"
+            className="data-[state=checked]:bg-brand"
             aria-label="Alert sound"
           />
           Sound: {!soundEnabled ? "Off" : soundReady ? "On" : "Waiting for a tap"}

@@ -123,7 +123,7 @@ function AddressDisplay({ latitude, longitude, address }: { latitude: number; lo
           href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${latitude},${longitude}`)}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-2 bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium shadow-md transition-colors"
+          className="inline-flex items-center gap-2 bg-brand hover:bg-brand-dark text-white px-4 py-2 rounded-lg font-medium shadow-md transition-colors"
         >
           <span>📍</span>
           Open in Google Maps

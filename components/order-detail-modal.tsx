@@ -654,7 +654,7 @@ export function OrderDetailModal({
               }
             }}
             variant="default"
-            className="absolute top-0 right-0 flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white shadow-lg"
+            className="absolute top-0 right-0 flex items-center gap-2 bg-brand hover:bg-brand-dark text-white shadow-lg"
             size="sm"
           >
             <MessageSquare className="h-4 w-4" />
@@ -1207,7 +1207,7 @@ export function OrderDetailModal({
                       }
                     }}
                     disabled={!riderName || !riderPhone || isAssigningRider}
-                    className="bg-blue-600 hover:bg-blue-700"
+                    className="bg-brand hover:bg-brand-dark"
                   >
                     <Truck className="h-4 w-4 mr-2" />
                     {isAssigningRider ? "Assigning..." : "Assign Rider"}
@@ -1275,7 +1275,7 @@ export function OrderDetailModal({
                       }
                     }}
                     disabled={isMarkingDelivered}
-                    className="w-full bg-green-600 hover:bg-green-700"
+                    className="w-full bg-brand hover:bg-brand-dark"
                   >
                     <CheckCircle className="h-4 w-4 mr-2" />
                     {isMarkingDelivered ? "Marking..." : "Mark as Delivered"}

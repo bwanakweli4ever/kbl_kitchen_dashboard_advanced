@@ -1742,13 +1742,13 @@ ${receiverAddressSection}`;
   // The single most likely next step for an order, shown as the big button on its card.
   const nextStepFor = (order: Order): { label: string; status: string; className: string } | null => {
     const s = (order.status || "").toLowerCase();
-    if (s === "pending") return { label: "Accept order", status: "received", className: "bg-orange-700 hover:bg-orange-800" };
+    if (s === "pending") return { label: "Accept order", status: "received", className: "bg-brand hover:bg-brand-dark" };
     // Orders from the website arrive without a location. "acknowledged" (not "received") keeps the server
     // listening for the address the customer sends next on WhatsApp.
-    if (s === "pending_location") return { label: "Accept order", status: "acknowledged", className: "bg-orange-700 hover:bg-orange-800" };
-    if (s === "received" || s === "acknowledged") return { label: "Start preparing", status: "preparing", className: "bg-orange-700 hover:bg-orange-800" };
-    if (s === "preparing") return { label: "Mark ready", status: "ready", className: "bg-blue-700 hover:bg-blue-800" };
-    if (s === "ready" || s === "out_for_delivery") return { label: isPickupOrder(order) ? "Mark picked up" : "Mark delivered", status: "delivered", className: "bg-green-700 hover:bg-green-800" };
+    if (s === "pending_location") return { label: "Accept order", status: "acknowledged", className: "bg-brand hover:bg-brand-dark" };
+    if (s === "received" || s === "acknowledged") return { label: "Start preparing", status: "preparing", className: "bg-brand hover:bg-brand-dark" };
+    if (s === "preparing") return { label: "Mark ready", status: "ready", className: "bg-brand hover:bg-brand-dark" };
+    if (s === "ready" || s === "out_for_delivery") return { label: isPickupOrder(order) ? "Mark picked up" : "Mark delivered", status: "delivered", className: "bg-brand hover:bg-brand-dark" };
     return null;
   };
   const minutesAgoLabel = (createdAt?: string) => {
@@ -2123,9 +2123,9 @@ ${receiverAddressSection}`;
           Menu
         </button>
         <div className="mr-2 flex items-center gap-2.5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-green-700 text-sm font-extrabold text-white" aria-hidden="true">KBL</div>
+          <div className="flex h-10 w-10 items-center justify-center rounded-[10px] bg-brand text-sm font-extrabold text-white" aria-hidden="true">KBL</div>
           <div>
-            <div className="text-lg font-extrabold leading-tight text-green-700">KBL Bites</div>
+            <div className="text-lg font-extrabold leading-tight text-brand">KBL Bites</div>
             <div className="text-xs font-semibold text-[#5B675F]">Kitchen dashboard</div>
           </div>
         </div>
@@ -2228,7 +2228,7 @@ ${receiverAddressSection}`;
                       }}
                       aria-current={active ? "page" : undefined}
                       className={`flex min-h-[48px] w-full items-center gap-3 rounded-[10px] px-3 text-left text-[15px] font-semibold ${
-                        active ? "bg-green-100 text-green-900 shadow-[inset_4px_0_0_#15803D]" : "text-[#2B3A31] hover:bg-[#E6EFE7]"
+                        active ? "bg-green-100 text-green-900 shadow-[inset_4px_0_0_#1B6545]" : "text-[#2B3A31] hover:bg-[#E6EFE7]"
                       }`}
                     >
                       <Icon className="h-5 w-5 flex-shrink-0" aria-hidden="true" />
@@ -2277,7 +2277,7 @@ ${receiverAddressSection}`;
                     type="button"
                     onClick={() => setOrderFilter(f.key)}
                     aria-pressed={orderFilter === f.key}
-                    className={`${topButton} ${orderFilter === f.key ? "!border-green-700 !bg-green-700 !text-white" : ""}`}
+                    className={`${topButton} ${orderFilter === f.key ? "!border-brand !bg-brand !text-white" : ""}`}
                   >
                     {f.label} ({boardCounts[f.key]})
                   </button>
@@ -2468,7 +2468,7 @@ ${receiverAddressSection}`;
                 type="button"
                 autoFocus
                 onClick={acknowledgeNewOrders}
-                className="mt-1 min-h-[60px] w-full rounded-xl bg-green-700 px-4 text-lg font-bold text-white hover:bg-green-800"
+                className="mt-1 min-h-[60px] w-full rounded-xl bg-brand px-4 text-lg font-bold text-white hover:bg-brand-dark"
               >
                 {ringingOrderIds.length === 1 ? "Got it — show the order" : "Got it — show the orders"}
               </button>
@@ -2487,7 +2487,7 @@ ${receiverAddressSection}`;
                 token={token}
                 trigger={(
                   <button
-                    className="fixed bottom-4 right-4 z-50 inline-flex h-14 w-14 items-center justify-center rounded-full bg-green-600 text-white shadow-xl hover:bg-green-700 transition-colors"
+                    className="fixed bottom-4 right-4 z-50 inline-flex h-14 w-14 items-center justify-center rounded-full bg-brand text-white shadow-xl hover:bg-brand-dark transition-colors"
                     title={`Open chat with ${chatWidgetState.customerName}`}
                     aria-label={`Open chat with ${chatWidgetState.customerName}`}
                   >

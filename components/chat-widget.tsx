@@ -523,7 +523,7 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
                 setShowNotification(false)
                 handleOpenChange(true)
               }}
-              className="flex-1 bg-green-500 hover:bg-green-600 text-white text-xs h-8"
+              className="flex-1 bg-brand hover:bg-brand-dark text-white text-xs h-8"
             >
               Open Chat
             </Button>
@@ -799,7 +799,7 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
                       sendMessage()
                     }}
                     disabled={!newMessage.trim() || sending}
-                    className="w-12 h-12 bg-green-700 hover:bg-green-800 disabled:bg-gray-400 disabled:cursor-not-allowed text-white rounded-lg flex items-center justify-center transition-colors focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2"
+                    className="w-12 h-12 bg-brand hover:bg-brand-dark disabled:bg-gray-400 disabled:cursor-not-allowed text-white rounded-lg flex items-center justify-center transition-colors focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2"
                     style={{
                       pointerEvents: sending || !newMessage.trim() ? "none" : "auto",
                     }}
