@@ -1,5 +1,6 @@
 "use client"
 
+import { NO_PHONE_FOR_RIDER, phoneOf, SHOP_LOCATION } from "@/lib/contact";
 import { useState, useEffect } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -65,9 +66,7 @@ export function DeliveredOrdersView({ token }: DeliveredOrdersViewProps) {
       const dateStr = `${day}/${month}/${year}`;
 
       // Format customer phone number
-      const customerPhone = order.wa_id.startsWith('+') 
-        ? order.wa_id 
-        : `+${order.wa_id}`;
+      const customerPhone = phoneOf(order) || NO_PHONE_FOR_RIDER;
 
       // Get coordinates - prefer order coordinates, fallback to parsing from delivery_info
       let latitude: number | null = order.delivery_latitude ?? null;
@@ -143,7 +142,7 @@ KBL Coffee
 First pick up
 Sender: KBL Coffee
 Phone : 0787255672/+250 795 019 523
-Location: 2 KG 182 ST
+Location: ${SHOP_LOCATION}
 
 Receiver: ${order.profile_name || order.wa_id}
 Phone: ${customerPhone}

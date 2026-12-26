@@ -1,5 +1,7 @@
 "use client";
 
+import { recordKitchenSent } from "@/lib/sent-messages";
+import { isPhoneNumber, NO_PHONE_FOR_RIDER, phoneOf, SHOP_LOCATION } from "@/lib/contact";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import {
   Card,
@@ -108,6 +110,7 @@ export default function KitchenDashboard() {
   const [bulkUpdating, setBulkUpdating] = useState(false);
   const [selectedOrderForModal, setSelectedOrderForModal] = useState<Order | null>(null);
   const [isOrderModalOpen, setIsOrderModalOpen] = useState(false);
+  const [phoneRequests, setPhoneRequests] = useState<Record<number, "sending" | "sent" | "not_notified">>({});
   const [chatWidgetState, setChatWidgetState] = useState<{ open: boolean; waId: string; customerName: string; orderId?: number } | null>(null);
   const [visibleOrderCount, setVisibleOrderCount] = useState(ORDERS_VISIBLE_PAGE_SIZE);
   const [couponVerifyByOrder, setCouponVerifyByOrder] = useState<Record<number, CouponVerifyState>>({});
@@ -769,6 +772,38 @@ export default function KitchenDashboard() {
     }
   };
 
+  const askForPhone = async (order: Order) => {
+    setPhoneRequests((prev) => ({ ...prev, [order.id]: "sending" }));
+    const message = isPickupOrder(order)
+      ? "Please share your phone number so we can call you about your order."
+      : "Please share your phone number so our delivery person can call you.";
+    let result: "sent" | "not_notified" | null = null;
+    try {
+      recordKitchenSent(order.wa_id, message);
+      const response = await fetch("/api/messages", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ phone_number: order.wa_id, customer_name: order.profile_name, message, order_id: order.id }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok) {
+        result = Number(data?.app_chat_message?.notified_devices) > 0 ? "sent" : "not_notified";
+      } else {
+        setError(data?.error || "Could not ask for the phone number");
+        setTimeout(() => setError(null), 5000);
+      }
+    } catch {
+      setError("Network error - check your connection");
+      setTimeout(() => setError(null), 5000);
+    }
+    setPhoneRequests((prev) => {
+      const next = { ...prev };
+      if (result) next[order.id] = result;
+      else delete next[order.id];
+      return next;
+    });
+  };
+
   const copyDeliveryInfo = async (order: Order) => {
     try {
       // Get current date in DD/MM/YYYY format
@@ -779,9 +814,7 @@ export default function KitchenDashboard() {
       const dateStr = `${day}/${month}/${year}`;
 
       // Format customer phone number
-      const customerPhone = order.wa_id.startsWith('+') 
-        ? order.wa_id 
-        : `+${order.wa_id}`;
+      const customerPhone = phoneOf(order) || NO_PHONE_FOR_RIDER;
 
       // Get coordinates - prefer order coordinates, fallback to parsing from delivery_info
       let latitude: number | null = order.delivery_latitude ?? null;
@@ -891,7 +924,7 @@ KBL Coffee
 First pick up
 Sender: KBL Coffee
 Phone : 0787255672/+250 795 019 523
-Location: 2 KG 182 ST
+Location: ${SHOP_LOCATION}
 
 Receiver: ${order.profile_name || order.wa_id}
 Phone: ${customerPhone}
@@ -1498,13 +1531,15 @@ ${receiverAddressSection}`;
     ]);
     // Reload the open chat and the Messages screen.
     window.dispatchEvent(new Event(MESSAGE_CHANGED_EVENT));
+    // The message may contain the phone number we asked for, so the order must show it at once.
+    if (!isPhoneNumber(message.waId)) void refreshOrders(true, true);
     // Open the chat, but never replace one that staff are already typing in.
     if (activeTab !== "messages") {
       setChatWidgetState((prev) =>
         prev?.open ? prev : { open: true, waId: message.waId, customerName: message.customerName }
       );
     }
-  }, [announce, activeTab]);
+  }, [announce, activeTab, refreshOrders]);
 
   const checkForIncomingMessages = useMessageWatcher({
     token,
@@ -2095,6 +2130,8 @@ ${receiverAddressSection}`;
         onChat={() => setChatWidgetState({ open: true, waId: order.wa_id, customerName: order.profile_name, orderId: order.id })}
         onMarkPaid={() => void markPaymentReceived(order.id)}
         onAskLocation={() => void requestLocation(order.id, order.wa_id)}
+        onAskPhone={() => void askForPhone(order)}
+        askedPhone={phoneRequests[order.id]}
         onCopyAddress={() => void copyDeliveryInfo(order)}
         changeStatus={
           <OrderStatusDialog

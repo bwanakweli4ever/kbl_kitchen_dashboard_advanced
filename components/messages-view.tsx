@@ -1,5 +1,6 @@
 "use client"
 
+import { contactKey } from "@/lib/contact"
 import { useState, useEffect, useMemo, useCallback, useRef } from "react"
 import { Card, CardContent, CardHeader } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -37,7 +38,7 @@ interface MessagesResponse {
 
 const PAGE_SIZE = 10
 
-const normalizeWaId = (value?: string | null) => (value || "").replace(/[^\d]/g, "")
+const digitsOf = (value?: string | null) => (value || "").replace(/[^\d]/g, "")
 
 const isSupportAlias = (value?: string | null) => {
   const normalized = (value || "").trim().toLowerCase()
@@ -73,7 +74,7 @@ export function MessagesView({ token }: MessagesViewProps) {
   const resolveProfileName = useCallback(
     (rawMessage: Record<string, any>) => {
       const waId = String(rawMessage.wa_id || rawMessage.user_id || "")
-      const normalizedWaId = normalizeWaId(waId)
+      const normalizedWaId = contactKey(waId)
       const mappedCustomerName = normalizedWaId ? customerNameByWaId[normalizedWaId] : undefined
       const candidateNames = [
         rawMessage.profile_name,
@@ -109,7 +110,7 @@ export function MessagesView({ token }: MessagesViewProps) {
         const customers = Array.isArray(data?.customers) ? data.customers : []
 
         const mapping = customers.reduce((acc: Record<string, string>, customer: Record<string, any>) => {
-          const waId = normalizeWaId(String(customer.wa_id || customer.raw_wa_id || ""))
+          const waId = contactKey(String(customer.wa_id || customer.raw_wa_id || ""))
           const name = String(customer.profile_name || "").trim()
           if (waId && name && !isSupportAlias(name)) {
             acc[waId] = name
@@ -144,7 +145,7 @@ export function MessagesView({ token }: MessagesViewProps) {
       const params = new URLSearchParams()
       params.append("limit", String(PAGE_SIZE))
       params.append("offset", String(offset))
-      const normalizedSearchWaId = normalizeWaId(searchTerm)
+      const normalizedSearchWaId = digitsOf(searchTerm)
       if (normalizedSearchWaId.length >= 6) params.append("wa_id", normalizedSearchWaId)
       if (filterType !== "all") params.append("message_type", filterType)
 
@@ -350,10 +351,10 @@ export function MessagesView({ token }: MessagesViewProps) {
     )
     const normalizedSearch = searchTerm.trim().toLowerCase()
     if (!normalizedSearch) return baseList
-    const normalizedSearchDigits = normalizeWaId(searchTerm)
+    const normalizedSearchDigits = digitsOf(searchTerm)
     return baseList.filter((conversation) => {
       const name = (conversation.customer.profile_name || "").toLowerCase()
-      const wa = normalizeWaId(conversation.customer.wa_id)
+      const wa = digitsOf(conversation.customer.wa_id)
       const waRaw = (conversation.customer.wa_id || "").toLowerCase()
 
       return (

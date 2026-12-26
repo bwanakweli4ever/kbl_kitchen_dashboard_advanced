@@ -1,5 +1,6 @@
 "use client"
 
+import { emailOf, phoneOf } from "@/lib/contact"
 import { useState, useEffect, type ReactNode } from "react"
 import {
   Dialog,
@@ -666,7 +667,7 @@ export function OrderDetailModal({
         <div className="space-y-6">
           <div className="text-[15px]">
             <b>{order.profile_name || "Unknown"}</b>{" "}
-            <span className="text-gray-600">· {order.wa_id} · {order.customer_total_orders || 0} orders</span>
+            <span className="text-gray-600">· {phoneOf(order) || "No phone number"}{emailOf(order) && ` · ${emailOf(order)}`} · {order.customer_total_orders || 0} orders</span>
             <div className="mt-1 text-gray-600">Ordered {new Date(order.created_at).toLocaleString()}</div>
             <div className="mt-1 text-xl font-extrabold text-green-700">{formatCurrency(calculateOrderTotal(order))}</div>
           </div>

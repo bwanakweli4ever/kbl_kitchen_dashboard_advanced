@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { config } from "@/lib/config"
 import { withUtcTimes } from "@/lib/time"
+import { contactKey, isPhoneNumber } from "@/lib/contact"
 
 const API_BASE_URL = process.env.WHATSAPP_API_URL || config.api.baseUrl
 // Just long enough to share one answer between requests made at the same moment. This was two
@@ -97,8 +98,7 @@ export async function GET(request: NextRequest) {
     let appChatMessages: any[] = []
     let summaryConversationFetchAttempted = false
     let summaryConversationFetchSucceeded = false
-    const normalizeWaId = (value: string | null | undefined) => (value || "").replace(/[^\d]/g, "")
-    const requestedWaIdNormalized = normalizeWaId(wa_id)
+    const requestedWaIdNormalized = contactKey(wa_id)
 
     if (wa_id) {
       const chatUrl = new URL(`${API_BASE_URL}/api/chat/messages`)
@@ -133,7 +133,7 @@ export async function GET(request: NextRequest) {
               created_at: m.created_at,
               direction: m.is_from_customer ? "inbound" : "outbound",
               order_id: m.order_id,
-            })).filter((m: any) => normalizeWaId(m.wa_id) === requestedWaIdNormalized)
+            })).filter((m: any) => contactKey(m.wa_id) === requestedWaIdNormalized)
         }
       } catch (e) {
         clearTimeout(chatTimeoutId)
@@ -204,7 +204,8 @@ export async function GET(request: NextRequest) {
     }
 
     let apiUrl = `${API_BASE_URL}/messages/?limit=${limit}&offset=${offset}`
-    if (wa_id) apiUrl += `&wa_id=${wa_id}`
+    // The WhatsApp log stores numbers without "+"
+    if (wa_id) apiUrl += `&wa_id=${encodeURIComponent(contactKey(wa_id))}`
     if (order_id) apiUrl += `&order_id=${order_id}`
     if (message_type) apiUrl += `&message_type=${message_type}`
     if (is_order) apiUrl += `&is_order=${is_order}`
@@ -238,7 +239,7 @@ export async function GET(request: NextRequest) {
       }
       const legacyMessages = (Array.isArray(data.messages) ? data.messages : []).map(withDirection)
       const strictLegacyMessages = wa_id
-        ? legacyMessages.filter((m: any) => normalizeWaId(m?.wa_id) === requestedWaIdNormalized)
+        ? legacyMessages.filter((m: any) => contactKey(m?.wa_id) === requestedWaIdNormalized)
         : legacyMessages
 
       let responseData = data
@@ -254,7 +255,7 @@ export async function GET(request: NextRequest) {
           const body = String(m.body || "").trim()
           const at = new Date(m.created_at).getTime()
           const isDuplicate = kept.some((k) =>
-            normalizeWaId(k.wa_id) === normalizeWaId(m.wa_id) &&
+            contactKey(k.wa_id) === contactKey(m.wa_id) &&
             k.direction === m.direction &&
             String(k.body || "").trim() === body &&
             (k.id === m.id || Math.abs(new Date(k.created_at).getTime() - at) <= DUPLICATE_WINDOW_MS)
@@ -407,6 +408,13 @@ export async function POST(request: NextRequest) {
       } catch (e) {
         clearTimeout(appChatTimeoutId)
       }
+    }
+
+    // Customers who signed up with email have no WhatsApp number: the app chat is the only way.
+    if (!isPhoneNumber(phone_number)) {
+      return appChatSuccess
+        ? NextResponse.json({ success: true, source: "app_chat_only", app_chat: true, app_chat_message: appChatData })
+        : NextResponse.json({ error: "The message could not be sent. Please try again." }, { status: 502 })
     }
 
     console.log("📤 Sending message to:", phone_number, "Message:", message.substring(0, 50) + "...")

@@ -1,5 +1,6 @@
 "use client"
 import { recordKitchenSent } from "@/lib/sent-messages"
+import { contactKey } from "@/lib/contact"
 
 import type React from "react"
 
@@ -93,6 +94,11 @@ const QUICK_MESSAGES = [
     text: "Hello! Could you kindly share your exact location or a nearby landmark, so our rider can find you easily? Thank you!",
   },
   {
+    id: "ask-phone",
+    label: "Ask for phone number",
+    text: "Please share your phone number so our delivery person can call you.",
+  },
+  {
     id: "delay-update",
     label: "Sorry for the delay",
     text: "We sincerely apologise for the delay. Your order is being finalised and will be with you very soon. Thank you for your patience and understanding.",
@@ -119,7 +125,6 @@ const QUICK_MESSAGES = [
   },
 ] as const
 
-const normalizeWaId = (value?: string | null) => (value || "").replace(/[^\d]/g, "")
 
 export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId, onNewMessage, defaultOpen = false, open: controlledOpen, onOpenChange }: ChatWidgetProps) {
   const [internalOpen, setInternalOpen] = useState(defaultOpen)
@@ -198,7 +203,7 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
     if (!token || !phoneNumber) return
 
     const requestId = ++fetchRequestIdRef.current
-    const expectedWaId = normalizeWaId(phoneNumber)
+    const expectedWaId = contactKey(phoneNumber)
 
     try {
       setLoading(true)
@@ -227,7 +232,7 @@ export function ChatWidget({ customerName, phoneNumber, token, trigger, orderId,
           created_at: message.created_at || new Date().toISOString(),
           direction: message.direction
             || (["sent", "outbound"].includes(String(message.message_type || "").toLowerCase()) ? "outbound" : "inbound"),
-        })).filter((message: Message) => normalizeWaId(message.wa_id) === expectedWaId)
+        })).filter((message: Message) => contactKey(message.wa_id) === expectedWaId)
 
         if (requestId !== fetchRequestIdRef.current || currentPhoneRef.current !== phoneNumber) {
           return

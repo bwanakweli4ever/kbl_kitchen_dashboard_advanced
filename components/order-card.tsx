@@ -3,6 +3,7 @@
 import type { ReactNode } from "react"
 import { ClipboardList, MessageSquare, UserRound } from "lucide-react"
 import type { Order } from "@/hooks/use-real-time-orders"
+import { emailOf, phoneOf } from "@/lib/contact"
 
 export type CardItem = {
   quantity: number
@@ -108,6 +109,8 @@ export function OrderCard({
   onChat,
   onMarkPaid,
   onAskLocation,
+  onAskPhone,
+  askedPhone,
   onCopyAddress,
   changeStatus,
 }: {
@@ -127,6 +130,8 @@ export function OrderCard({
   onChat: () => void
   onMarkPaid: () => void
   onAskLocation: () => void
+  onAskPhone: () => void
+  askedPhone?: "sending" | "sent" | "not_notified"
   onCopyAddress: () => void
   changeStatus: ReactNode
 }) {
@@ -134,7 +139,8 @@ export function OrderCard({
   const pickup = isPickupOrder(order)
   const border = order.customer_here_at ? "border-orange-700" : isNew ? "border-orange-300" : "border-[#DDE4DE]"
   const address = order.delivery_address || order.delivery_info
-  const phone = order.wa_id ? `+${order.wa_id.replace(/\D/g, "")}` : ""
+  const phone = phoneOf(order)
+  const email = phone ? "" : emailOf(order)
   const named = hasRealName(order.profile_name)
   const initials = named ? initialsOf(order.profile_name) : ""
 
@@ -145,18 +151,39 @@ export function OrderCard({
         <span
           aria-hidden="true"
           className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-[22px] font-extrabold text-white"
-          style={{ backgroundColor: avatarColour(phone || order.profile_name || "") }}
+          style={{ backgroundColor: avatarColour(phoneOf({ wa_id: order.wa_id }) || order.wa_id || order.profile_name || "") }}
         >
           {initials || <UserRound className="h-7 w-7" />}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="break-words text-[28px] font-extrabold leading-[1.1]">{named ? order.profile_name : phone || "No name given"}</div>
+          <div className="break-words text-[28px] font-extrabold leading-[1.1]">{named ? order.profile_name : phone || email || "No name given"}</div>
           <div className="mt-1 text-[15px] font-semibold text-[#4A5A50]">
             {visitsLabel(order.customer_total_orders)}
-            {named && phone && ` · ${phone}`}
+            {named && phone && (
+              <>
+                {" · "}
+                <a href={`tel:${phone}`} className="underline-offset-2 hover:underline">
+                  {phone}
+                </a>
+              </>
+            )}
+            {named && email && <span className="block break-all">{email}</span>}
           </div>
         </div>
       </div>
+
+      {!phone && (
+        <div className="flex flex-wrap items-center gap-2 rounded-[10px] border border-orange-300 bg-orange-50 px-2.5 py-2 text-sm">
+          <span className="min-w-0 flex-1 text-orange-900">
+            <b className="block">No phone number</b>
+            {askedPhone === "sent" && "Asked. It will show here when they reply."}
+            {askedPhone === "not_notified" && "Asked in the app chat, but their phone got no notification. They will see it when they open the chat."}
+          </span>
+          <button type="button" className={smallButton} disabled={askedPhone === "sending"} onClick={onAskPhone}>
+            {askedPhone === "sending" ? "Sending…" : askedPhone ? "Ask again" : "Ask for phone number"}
+          </button>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-baseline gap-2 border-t border-[#DDE4DE] pt-2.5">
         <span className="text-xl font-extrabold">#{order.id}</span>

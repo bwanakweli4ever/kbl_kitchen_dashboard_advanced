@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { config } from "@/lib/config"
+import { isPhoneNumber } from "@/lib/contact"
 
 const API_BASE_URL = process.env.WHATSAPP_API_URL || config.api.baseUrl
 
@@ -46,6 +47,23 @@ export async function POST(
 
     if (!phoneNumber) {
       return NextResponse.json({ error: "Customer phone number not found" }, { status: 400 })
+    }
+
+    // No WhatsApp number (signed up in the app with email): ask in the app chat instead.
+    if (!isPhoneNumber(phoneNumber)) {
+      const chatResponse = await fetch(`${API_BASE_URL}/api/chat/messages`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          user_id: phoneNumber,
+          message: "Please share your exact address or a nearby landmark, so our delivery person can find you.",
+          order_id: Number(orderId),
+          is_from_customer: false,
+        }),
+      })
+      return chatResponse.ok
+        ? NextResponse.json({ success: true, message: "Location request sent in the app chat", order_id: orderId, customer_notified: true })
+        : NextResponse.json({ error: "Failed to send location request" }, { status: 502 })
     }
 
     // Get location request message from backend

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from "react"
 import { isLiveEventsHealthy } from "@/hooks/use-live-events"
+import { contactKey } from "@/lib/contact"
 
 const CHECK_EVERY_MS = 20000
 // WhatsApp messages arrive through live events; this is only their safety net.
@@ -10,15 +11,14 @@ const KBL_ORDER_NOTICES_NUMBER = "250792519179"
 
 export type IncomingMessage = { waId: string; customerName: string; body: string; createdAt: string }
 
-const digits = (value: unknown) => String(value || "").replace(/\D/g, "")
 const text = (value: unknown) => String(value || "").trim()
-const keyOf = (message: any) => `${digits(message.wa_id)}|${message.created_at}|${text(message.body)}`
+const keyOf = (message: any) => `${contactKey(message.wa_id)}|${message.created_at}|${text(message.body)}`
 
 function isWorthAlerting(message: any) {
   if (!message?.wa_id || message.direction !== "inbound" || message.is_order) return false
   const body = text(message.body)
   if (body.startsWith("🥪 New order from KBL Bites")) return false
-  if (digits(message.wa_id) === KBL_ORDER_NOTICES_NUMBER && /order|add-ons/.test(body)) return false
+  if (contactKey(message.wa_id) === KBL_ORDER_NOTICES_NUMBER && /order|add-ons/.test(body)) return false
   return true
 }
 
@@ -94,7 +94,7 @@ export function useMessageWatcher({
             if (seenRef.current.has(key)) continue
             if (isWorthAlerting(message)) {
               // The same message can be stored in both places; announce it once.
-              const contentKey = `${digits(message.wa_id)}|${text(message.body)}`
+              const contentKey = `${contactKey(message.wa_id)}|${text(message.body)}`
               const lastAnnounced = announcedRef.current.get(contentKey) || 0
               if (Date.now() - lastAnnounced > 2 * 60 * 1000) {
                 try {

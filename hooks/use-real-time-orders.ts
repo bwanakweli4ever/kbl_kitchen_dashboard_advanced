@@ -56,6 +56,8 @@ export interface Order {
   coupon_redeem_status?: string | null
   customer_phone_number?: string | null
   customer_email?: string | null
+  /** Shared by the customer in chat, for delivery calls */
+  contact_phone?: string | null
 }
 
 interface UseRealTimeOrdersProps {
@@ -126,7 +128,9 @@ export function useRealTimeOrders({
           prevOrder.food_total !== newOrder.food_total ||
           prevOrder.size !== newOrder.size ||
           prevOrder.quantity !== newOrder.quantity ||
-          prevOrder.ingredients.length !== newOrder.ingredients.length ||
+          prevOrder.ingredients?.length !== newOrder.ingredients?.length ||
+          prevOrder.contact_phone !== newOrder.contact_phone ||
+          prevOrder.customer_phone_number !== newOrder.customer_phone_number ||
           prevOrder.items !== newOrder.items ||
           prevOrder.drinks !== newOrder.drinks ||
           prevOrder.order_source !== newOrder.order_source ||
