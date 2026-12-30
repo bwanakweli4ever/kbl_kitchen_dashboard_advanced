@@ -90,22 +90,10 @@ import { OrderDetailModal } from "../components/order-detail-modal";
 import { ChatWidget } from "../components/chat-widget";
 import { LoadMoreButton } from "../components/pagination/load-more";
 import { reverseGeocode } from "@/lib/reverse-geocode";
+import { checkCoupon, type CouponCheck } from "@/lib/coupon-check";
 import { useLiveEvents, MESSAGE_CHANGED_EVENT } from "../hooks/use-live-events";
 
 export default function KitchenDashboard() {
-  type CouponVerifyState = {
-    status: "idle" | "loading" | "valid" | "invalid";
-    verifiedDiscount?: number;
-    discount_percentage?: number;
-    template_name?: string;
-    remaining_uses?: number;
-    error?: string;
-    checkedAt?: number;
-    cooldownUntil?: number;
-  };
-
-  const COUPON_VERIFY_CACHE_MS = 5 * 60 * 1000;
-  const COUPON_VERIFY_COOLDOWN_MS = 60 * 1000;
   // High enough that no active order is hidden on a normal day.
   const ORDERS_VISIBLE_PAGE_SIZE = 60;
   const NEW_ORDER_RING_REPEAT_MS = 4000;
@@ -134,7 +122,7 @@ export default function KitchenDashboard() {
   const [phoneRequests, setPhoneRequests] = useState<Record<number, "sending" | "sent" | "not_notified">>({});
   const [chatWidgetState, setChatWidgetState] = useState<{ open: boolean; waId: string; customerName: string; orderId?: number } | null>(null);
   const [visibleOrderCount, setVisibleOrderCount] = useState(ORDERS_VISIBLE_PAGE_SIZE);
-  const [couponVerifyByOrder, setCouponVerifyByOrder] = useState<Record<number, CouponVerifyState>>({});
+  const [couponChecks, setCouponChecks] = useState<Record<number, CouponCheck | "loading">>({});
   // New orders that keep ringing until a staff member taps "Got it" or the order is started.
   const [ringingOrderIds, setRingingOrderIds] = useState<number[]>([]);
   // Orders board filter and the phone-size side menu.
@@ -383,104 +371,11 @@ export default function KitchenDashboard() {
     setTimeout(() => setRefreshSuccess(false), 2000);
   };
 
-  const handleVerifyCouponLive = async (order: Order) => {
-    if (!token || !order.coupon_code) return;
-
-    const now = Date.now();
-    const currentState = couponVerifyByOrder[order.id];
-
-    if (currentState?.status === "loading") return;
-
-    if (currentState?.cooldownUntil && now < currentState.cooldownUntil) {
-      const secondsLeft = Math.max(1, Math.ceil((currentState.cooldownUntil - now) / 1000));
-      setCouponVerifyByOrder((prev) => ({
-        ...prev,
-        [order.id]: {
-          ...currentState,
-          status: "invalid",
-          error: `Rate limited. Try again in ${secondsLeft}s.`,
-        },
-      }));
-      return;
-    }
-
-    if (currentState?.status === "valid" && currentState.checkedAt && now - currentState.checkedAt < COUPON_VERIFY_CACHE_MS) {
-      return;
-    }
-
-    const amount = Number(order.food_total || 0);
-    if (!(amount > 0)) {
-      setCouponVerifyByOrder((prev) => ({
-        ...prev,
-        [order.id]: { status: "invalid", error: "Invalid order amount", checkedAt: now },
-      }));
-      return;
-    }
-
-    setCouponVerifyByOrder((prev) => ({
-      ...prev,
-      [order.id]: { status: "loading" },
-    }));
-
-    try {
-      const response = await fetch("/api/coupons/verify", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          code: order.coupon_code,
-          amount,
-          transaction_id: order.id,
-          phone: order.customer_phone_number || order.wa_id || undefined,
-          email: order.customer_email || undefined,
-        }),
-      });
-
-      const data = await response.json().catch(() => ({}));
-      const isValid = response.ok && (data?.verified === true || data?.valid === true);
-      const isRedeemed = data?.redeemed === true;
-      const verifiedDiscount = Number(data?.discount_amount || 0);
-      const discountPercentage = Number(data?.discount_percentage || 0);
-      const templateName = typeof data?.template_name === "string" ? data.template_name : undefined;
-      const remainingUses = data?.remaining_uses != null ? Number(data.remaining_uses) : undefined;
-
-      if (response.status === 429) {
-        setCouponVerifyByOrder((prev) => ({
-          ...prev,
-          [order.id]: {
-            status: "invalid",
-            error: typeof data?.error === "string" ? data.error : "Too many verification requests. Please wait and retry.",
-            checkedAt: now,
-            cooldownUntil: now + COUPON_VERIFY_COOLDOWN_MS,
-          },
-        }));
-        return;
-      }
-
-      if (isValid && verifiedDiscount > 0 && isRedeemed) {
-        setCouponVerifyByOrder((prev) => ({
-          ...prev,
-          [order.id]: { status: "valid", verifiedDiscount, discount_percentage: discountPercentage, template_name: templateName, remaining_uses: remainingUses, checkedAt: now },
-        }));
-      } else {
-        const redeemError = typeof data?.redeem_error === "string" ? data.redeem_error : undefined;
-        setCouponVerifyByOrder((prev) => ({
-          ...prev,
-          [order.id]: {
-            status: "invalid",
-            error: redeemError || (typeof data?.error === "string" ? data.error : "Coupon verification/redeem failed"),
-            checkedAt: now,
-          },
-        }));
-      }
-    } catch {
-      setCouponVerifyByOrder((prev) => ({
-        ...prev,
-        [order.id]: { status: "invalid", error: "Live verification error", checkedAt: now },
-      }));
-    }
+  const handleCheckCoupon = async (order: Order) => {
+    if (couponChecks[order.id] === "loading") return;
+    setCouponChecks((prev) => ({ ...prev, [order.id]: "loading" }));
+    const result = await checkCoupon(order.id, token);
+    setCouponChecks((prev) => ({ ...prev, [order.id]: result }));
   };
 
   // Extended token validation - only validate every 5 minutes and don't logout on errors
@@ -1359,11 +1254,11 @@ ${receiverAddressSection}`;
 
   const getVerifiedPricingBreakdown = (order: Order) => {
     const base = getOrderPricingBreakdown(order);
-    const verifyState = couponVerifyByOrder[order.id];
+    const check = couponChecks[order.id];
     const appliedDiscount =
-      verifyState?.status === "valid"
+      check && check !== "loading" && check.verdict === "good"
         ? // Only the part that is not already in the saved total, so a coupon is never taken off twice.
-          Math.max(0, Number(verifyState.verifiedDiscount || 0) - base.couponDiscount)
+          Math.max(0, check.discount - base.couponDiscount)
         : 0;
 
     return {
@@ -2195,20 +2090,25 @@ ${receiverAddressSection}`;
 
   const renderOrderCard = (order: Order) => {
     const pricing = getVerifiedPricingBreakdown(order);
-    const verify = couponVerifyByOrder[order.id];
-    const waitSeconds = Math.ceil(((verify?.cooldownUntil || 0) - Date.now()) / 1000);
+    const check = couponChecks[order.id];
     const step = nextStepFor(order);
     const status = (order.status || "").toLowerCase();
     const couponState: { state: string; tone: "neutral" | "good" | "bad" } =
-      verify?.status === "loading"
+      check === "loading"
         ? { state: "Checking…", tone: "neutral" }
-        : verify?.status === "valid"
-          ? { state: `✓ Valid${pricing.hasVerifiedDiscount ? `, −${formatCurrency(Math.round(pricing.appliedDiscount))}` : ""}`, tone: "good" }
-          : verify?.status === "invalid"
-            ? { state: `✗ ${verify.error || "Not valid"}`, tone: "bad" }
-            : order.coupon_redeem_status === "success"
-              ? { state: "✓ Used on this order", tone: "good" }
-              : { state: "Not checked yet", tone: "neutral" };
+        : check
+          ? {
+              state:
+                check.verdict === "good"
+                  ? `✓ ${check.message}${check.discount > 0 ? `, −${formatCurrency(check.discount)}` : ""}`
+                  : check.verdict === "bad"
+                    ? `✗ ${check.message}`
+                    : check.message,
+              tone: check.verdict === "unknown" ? "neutral" : check.verdict,
+            }
+          : order.coupon_redeem_status === "success"
+            ? { state: "✓ Used on this order", tone: "good" }
+            : { state: "Not checked yet", tone: "neutral" };
     const discountNote = [
       pricing.couponDiscount > 0 || pricing.pointsDiscount > 0 ? formatCurrency(pricing.subtotal) : "",
       pricing.couponDiscount > 0 ? `− ${formatCurrency(pricing.couponDiscount)} coupon` : "",
@@ -2235,9 +2135,9 @@ ${receiverAddressSection}`;
         busy={updatingOrders.has(order.id)}
         coupon={{
           ...couponState,
-          buttonLabel: waitSeconds > 0 ? "Checked just now" : "Check coupon",
-          disabled: verify?.status === "loading" || waitSeconds > 0,
-          onCheck: () => void handleVerifyCouponLive(order),
+          buttonLabel: "Check coupon",
+          disabled: check === "loading",
+          onCheck: () => void handleCheckCoupon(order),
         }}
         onStep={() => step && void advanceOrder(order, step)}
         onDetails={() => openOrderModal(order)}

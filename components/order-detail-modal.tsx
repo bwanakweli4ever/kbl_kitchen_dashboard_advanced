@@ -37,6 +37,7 @@ import { ChatWidget } from "./chat-widget"
 import { type Order } from "../hooks/use-real-time-orders"
 import { DeliveryMap, parseCoordinates } from "./delivery-map"
 import { hasDeliveryLocation, sharedChoices, withoutRepeat } from "./order-card"
+import { checkCoupon, type CouponCheck } from "@/lib/coupon-check"
 
 // Helper function to get stored token
 function getStoredToken(): string | null {
@@ -189,76 +190,18 @@ export function OrderDetailModal({
   const displayCouponDiscount = enrichedCouponDiscount ?? order?.coupon_discount_amount ?? null
   const displayCouponRedeemStatus = enrichedCouponRedeemStatus ?? order?.coupon_redeem_status ?? null
 
-  // Coupon re-verify state
-  const [couponVerifyStatus, setCouponVerifyStatus] = useState<'idle' | 'loading' | 'valid' | 'invalid'>('idle')
-  const [couponVerifyResult, setCouponVerifyResult] = useState<{
-    discount_amount: number
-    discount_percentage: number
-    final_amount: number
-    coupon_type: string
-    error?: string
-  } | null>(null)
+  const [couponCheck, setCouponCheck] = useState<CouponCheck | "loading" | null>(null)
+  const couponResult = couponCheck === "loading" ? null : couponCheck
 
-  const handleReverifyCoupon = async () => {
-    if (!order || !displayCouponCode) return
-    setCouponVerifyStatus('loading')
-    setCouponVerifyResult(null)
-    try {
-      const storedToken = getStoredToken()
-      const amount = order.food_total ?? 0
-      const phone = order.customer_phone_number || order.wa_id || undefined
-      const email = order.customer_email || undefined
-      const body: Record<string, unknown> = {
-        code: displayCouponCode,
-        amount: amount > 0 ? amount : 1,
-        transaction_id: order.id,
-      }
-      if (phone) body.phone = phone
-      if (email) body.email = email
-
-      const res = await fetch('/api/coupons/verify', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${storedToken ?? ''}`,
-        },
-        body: JSON.stringify(body),
-      })
-      const data = await res.json()
-      if (data.verified && data.redeemed === true) {
-        setCouponVerifyStatus('valid')
-        setCouponVerifyResult({
-          discount_amount: data.discount_amount ?? 0,
-          discount_percentage: data.discount_percentage ?? 0,
-          final_amount: data.final_amount ?? 0,
-          coupon_type: data.coupon_type ?? 'fixed',
-        })
-      } else {
-        setCouponVerifyStatus('invalid')
-        setCouponVerifyResult({
-          discount_amount: 0,
-          discount_percentage: 0,
-          final_amount: amount,
-          coupon_type: 'fixed',
-          error: data.redeem_error || data.error || 'Coupon verification/redeem failed',
-        })
-      }
-    } catch (err) {
-      setCouponVerifyStatus('invalid')
-      setCouponVerifyResult({
-        discount_amount: 0,
-        discount_percentage: 0,
-        final_amount: order.food_total ?? 0,
-        coupon_type: 'fixed',
-        error: err instanceof Error ? err.message : 'Network error',
-      })
-    }
+  const handleCheckCoupon = async () => {
+    if (!order) return
+    setCouponCheck("loading")
+    setCouponCheck(await checkCoupon(order.id, getStoredToken()))
   }
 
-  // Reset coupon verify state when order changes
+  // Forget the coupon check when the order changes
   useEffect(() => {
-    setCouponVerifyStatus('idle')
-    setCouponVerifyResult(null)
+    setCouponCheck(null)
     setEnrichedCouponCode(null)
     setEnrichedCouponDiscount(null)
     setEnrichedCouponRedeemStatus(null)
@@ -916,8 +859,8 @@ export function OrderDetailModal({
           {/* Coupon Section */}
           {(displayCouponCode || loadingCoupon) && (
             <div className={`rounded-lg p-5 border-2 ${
-              couponVerifyStatus === 'valid' ? 'bg-green-50 border-green-400' :
-              couponVerifyStatus === 'invalid' ? 'bg-red-50 border-red-400' :
+              couponResult?.verdict === 'good' ? 'bg-green-50 border-green-400' :
+              couponResult?.verdict === 'bad' ? 'bg-red-50 border-red-400' :
               'bg-amber-50 border-amber-300'
             }`}>
               <h3 className="text-xl font-bold mb-3 flex items-center gap-2">
@@ -957,64 +900,37 @@ export function OrderDetailModal({
                     </div>
                   )}
 
-                  {/* Verify result display */}
-                  {couponVerifyStatus === 'valid' && couponVerifyResult && (
-                    <div className="mt-3 p-3 bg-green-100 rounded-lg border border-green-400 space-y-1">
-                      <div className="flex items-center gap-2 font-bold text-green-800">
-                        <ShieldCheck className="h-5 w-5" />
-                        Coupon VERIFIED and REDEEMED ✓
+                  {couponResult && (
+                    <div className={`mt-3 p-3 rounded-lg border ${
+                      couponResult.verdict === 'good' ? 'bg-green-100 border-green-400 text-green-900' :
+                      couponResult.verdict === 'bad' ? 'bg-red-100 border-red-400 text-red-900' :
+                      'bg-white border-gray-300 text-gray-800'
+                    }`}>
+                      <div className="flex items-center gap-2 font-bold">
+                        {couponResult.verdict === 'good' && <ShieldCheck className="h-5 w-5" />}
+                        {couponResult.verdict === 'bad' && <ShieldX className="h-5 w-5" />}
+                        {couponResult.message}
                       </div>
-                      <div className="text-sm text-green-900">
-                        Type: {couponVerifyResult.coupon_type === 'percentage' ? `Percentage (${couponVerifyResult.discount_percentage}%)` : 'Fixed amount'}
-                      </div>
-                      <div className="text-sm text-green-900 font-semibold">
-                        Verified discount: -{couponVerifyResult.discount_amount.toLocaleString()} RWF
-                      </div>
-                      <div className="text-sm text-green-900">
-                        Payable after discount: {couponVerifyResult.final_amount.toLocaleString()} RWF
-                      </div>
-                    </div>
-                  )}
-
-                  {couponVerifyStatus === 'invalid' && couponVerifyResult && (
-                    <div className="mt-3 p-3 bg-red-100 rounded-lg border border-red-400 space-y-1">
-                      <div className="flex items-center gap-2 font-bold text-red-800">
-                        <ShieldX className="h-5 w-5" />
-                        Coupon REJECTED — do not apply discount
-                      </div>
-                      <div className="text-sm text-red-900">
-                        {couponVerifyResult.error}
-                      </div>
+                      {couponResult.verdict === 'good' && couponResult.discount > 0 && (
+                        <div className="text-sm">Discount: -{couponResult.discount.toLocaleString()} RWF</div>
+                      )}
+                      {couponResult.verdict === 'good' && couponResult.endsOn && (
+                        <div className="text-sm">Ends on {couponResult.endsOn}</div>
+                      )}
                     </div>
                   )}
                 </div>
 
-                {/* Re-verify button */}
                 <div className="flex-shrink-0">
                   <Button
-                    onClick={handleReverifyCoupon}
-                    disabled={couponVerifyStatus === 'loading'}
+                    onClick={handleCheckCoupon}
+                    disabled={couponCheck === "loading"}
                     variant="outline"
-                    className={`flex items-center gap-2 font-semibold ${
-                      couponVerifyStatus === 'valid'
-                        ? 'border-green-500 text-green-700 hover:bg-green-50'
-                        : couponVerifyStatus === 'invalid'
-                        ? 'border-red-500 text-red-700 hover:bg-red-50'
-                        : 'border-amber-500 text-amber-700 hover:bg-amber-50'
-                    }`}
+                    className="flex items-center gap-2 font-semibold"
                   >
-                    <RefreshCw className={`h-4 w-4 ${couponVerifyStatus === 'loading' ? 'animate-spin' : ''}`} />
-                    {couponVerifyStatus === 'loading'
-                      ? 'Verifying...'
-                      : couponVerifyStatus === 'valid'
-                      ? 'Re-verify'
-                      : couponVerifyStatus === 'invalid'
-                      ? 'Re-verify'
-                      : 'Verify on Live Server'}
+                    <RefreshCw className={`h-4 w-4 ${couponCheck === "loading" ? 'animate-spin' : ''}`} />
+                    {couponCheck === "loading" ? 'Checking…' : 'Check coupon'}
                   </Button>
-                  <p className="text-xs text-gray-500 mt-1 max-w-[150px] text-center">
-                    Check this coupon is real and not invented
-                  </p>
                 </div>
               </div>
               )}
