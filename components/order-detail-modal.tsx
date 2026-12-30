@@ -37,7 +37,7 @@ import { ChatWidget } from "./chat-widget"
 import { type Order } from "../hooks/use-real-time-orders"
 import { DeliveryMap, parseCoordinates } from "./delivery-map"
 import { hasDeliveryLocation, sharedChoices, withoutRepeat } from "./order-card"
-import { checkCoupon, type CouponCheck } from "@/lib/coupon-check"
+import { runCouponCheck, useCouponChecks } from "../hooks/use-coupon-checks"
 
 // Helper function to get stored token
 function getStoredToken(): string | null {
@@ -137,6 +137,14 @@ function getIngredientStyle(ingredientName: string): { bgColor: string; textColo
   }
 }
 
+/** What happened to the coupon when the order was paid. */
+const COUPON_USE: Record<string, { text: string; color: string }> = {
+  success: { text: "Used on this order", color: "bg-green-100 text-green-800" },
+  waiting: { text: "Waiting for Fidloy", color: "bg-amber-100 text-amber-900" },
+  pending_payment: { text: "When the order is paid", color: "bg-gray-100 text-gray-800" },
+  failed: { text: "Refused by Fidloy", color: "bg-red-100 text-red-800" },
+}
+
 interface OrderDetailModalProps {
   order: Order | null
   open: boolean
@@ -190,18 +198,16 @@ export function OrderDetailModal({
   const displayCouponDiscount = enrichedCouponDiscount ?? order?.coupon_discount_amount ?? null
   const displayCouponRedeemStatus = enrichedCouponRedeemStatus ?? order?.coupon_redeem_status ?? null
 
-  const [couponCheck, setCouponCheck] = useState<CouponCheck | "loading" | null>(null)
-  const couponResult = couponCheck === "loading" ? null : couponCheck
+  const couponChecks = useCouponChecks()
+  const couponCheck = order ? couponChecks[order.id] : undefined
+  const couponResult = couponCheck === "loading" ? undefined : couponCheck
 
-  const handleCheckCoupon = async () => {
-    if (!order) return
-    setCouponCheck("loading")
-    setCouponCheck(await checkCoupon(order.id, getStoredToken()))
+  const handleCheckCoupon = () => {
+    if (order) void runCouponCheck(order, getStoredToken())
   }
 
-  // Forget the coupon check when the order changes
+  // Forget the coupon details when the order changes
   useEffect(() => {
-    setCouponCheck(null)
     setEnrichedCouponCode(null)
     setEnrichedCouponDiscount(null)
     setEnrichedCouponRedeemStatus(null)
@@ -891,12 +897,12 @@ export function OrderDetailModal({
                       </span>
                     </div>
                   )}
-                  {displayCouponRedeemStatus && (
+                  {displayCouponRedeemStatus && !couponResult && (
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-gray-600">Redeem Status:</span>
+                      <span className="text-sm font-semibold text-gray-600">Coupon use:</span>
                       <span className={`text-sm font-medium px-2 py-0.5 rounded-full ${
-                        displayCouponRedeemStatus === 'success' ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
-                      }`}>{displayCouponRedeemStatus}</span>
+                        COUPON_USE[displayCouponRedeemStatus]?.color ?? 'bg-gray-100 text-gray-800'
+                      }`}>{COUPON_USE[displayCouponRedeemStatus]?.text ?? displayCouponRedeemStatus}</span>
                     </div>
                   )}
 

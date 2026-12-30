@@ -90,7 +90,7 @@ import { OrderDetailModal } from "../components/order-detail-modal";
 import { ChatWidget } from "../components/chat-widget";
 import { LoadMoreButton } from "../components/pagination/load-more";
 import { reverseGeocode } from "@/lib/reverse-geocode";
-import { checkCoupon, type CouponCheck } from "@/lib/coupon-check";
+import { refreshCouponChecks, runCouponCheck, useCouponChecks } from "../hooks/use-coupon-checks";
 import { useLiveEvents, MESSAGE_CHANGED_EVENT } from "../hooks/use-live-events";
 
 export default function KitchenDashboard() {
@@ -122,7 +122,7 @@ export default function KitchenDashboard() {
   const [phoneRequests, setPhoneRequests] = useState<Record<number, "sending" | "sent" | "not_notified">>({});
   const [chatWidgetState, setChatWidgetState] = useState<{ open: boolean; waId: string; customerName: string; orderId?: number } | null>(null);
   const [visibleOrderCount, setVisibleOrderCount] = useState(ORDERS_VISIBLE_PAGE_SIZE);
-  const [couponChecks, setCouponChecks] = useState<Record<number, CouponCheck | "loading">>({});
+  const couponChecks = useCouponChecks();
   // New orders that keep ringing until a staff member taps "Got it" or the order is started.
   const [ringingOrderIds, setRingingOrderIds] = useState<number[]>([]);
   // Orders board filter and the phone-size side menu.
@@ -371,12 +371,8 @@ export default function KitchenDashboard() {
     setTimeout(() => setRefreshSuccess(false), 2000);
   };
 
-  const handleCheckCoupon = async (order: Order) => {
-    if (couponChecks[order.id] === "loading") return;
-    setCouponChecks((prev) => ({ ...prev, [order.id]: "loading" }));
-    const result = await checkCoupon(order.id, token);
-    setCouponChecks((prev) => ({ ...prev, [order.id]: result }));
-  };
+  // A coupon result stays after a refresh, and is quietly checked again so it is never out of date.
+  useEffect(() => refreshCouponChecks(orders, token), [orders, token]);
 
   // Extended token validation - only validate every 5 minutes and don't logout on errors
   useEffect(() => {
@@ -2108,7 +2104,9 @@ ${receiverAddressSection}`;
             }
           : order.coupon_redeem_status === "success"
             ? { state: "✓ Used on this order", tone: "good" }
-            : { state: "Not checked yet", tone: "neutral" };
+            : order.coupon_redeem_status === "waiting"
+              ? { state: "Waiting for Fidloy", tone: "neutral" }
+              : { state: "Not checked yet", tone: "neutral" };
     const discountNote = [
       pricing.couponDiscount > 0 || pricing.pointsDiscount > 0 ? formatCurrency(pricing.subtotal) : "",
       pricing.couponDiscount > 0 ? `− ${formatCurrency(pricing.couponDiscount)} coupon` : "",
@@ -2137,7 +2135,7 @@ ${receiverAddressSection}`;
           ...couponState,
           buttonLabel: "Check coupon",
           disabled: check === "loading",
-          onCheck: () => void handleCheckCoupon(order),
+          onCheck: () => void runCouponCheck(order, token),
         }}
         onStep={() => step && void advanceOrder(order, step)}
         onDetails={() => openOrderModal(order)}
